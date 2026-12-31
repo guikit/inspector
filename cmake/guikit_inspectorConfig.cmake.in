@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(guikit REQUIRED)
+find_dependency(guikit_signal REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/guikitInspectorTargets.cmake")
+check_required_components(guikit_inspector)

@@ -1,0 +1,237 @@
+cmake_minimum_required(VERSION 3.21)
+project(guikit_inspector VERSION 1.0.0 LANGUAGES CXX)
+
+if (PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+    endif()
+    if (MSVC)
+        add_compile_options(/utf-8 /Zc:__cplusplus /MP)
+    endif()
+endif()
+
+option(GUIKIT_INSPECTOR_BUILD_TESTS "Build GuiKit Inspector unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(GUIKIT_INSPECTOR_INSTALL "Enable CMake install targets for guikit_inspector" ${PROJECT_IS_TOP_LEVEL})
+option(GUIKIT_INSPECTOR_WITH_IMAGEFILE "Enable keel::imagefile format support (PNG/JPEG/TIFF/WebP/BMP/GIF)" ON)
+option(GUIKIT_INSPECTOR_WITH_MATFILE "Enable keel::matfile format support (MAT v4/v6/v7/v7.3)" ON)
+option(GUIKIT_INSPECTOR_WITH_HDF5 "Enable keel::hdf5 format support (HDF5 / NDE)" ON)
+option(GUIKIT_INSPECTOR_WITH_AUDIOFILE "Enable keel::audiofile format support (WAV/FLAC/MP3/AIFF/CAF)" ON)
+option(GUIKIT_INSPECTOR_WITH_DICOM "Enable keel::dicom format support (DICOM medical/industrial)" ON)
+option(GUIKIT_INSPECTOR_WITH_CSV "Enable keel::csv format support (CSV/TSV)" ON)
+option(GUIKIT_INSPECTOR_WITH_XLS "Enable keel::xls format support (XLS/XLSX)" ON)
+option(GUIKIT_INSPECTOR_WITH_AUDIODEVICE "Enable keel::audiodevice live audio preview playback" ON)
+
+if (GUIKIT_INSPECTOR_BUILD_TESTS)
+    enable_testing()
+endif()
+
+if (NOT TARGET guikit::core)
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../guikit/CMakeLists.txt")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../guikit" "${CMAKE_CURRENT_BINARY_DIR}/guikit" EXCLUDE_FROM_ALL)
+    elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/guikit/CMakeLists.txt")
+        add_subdirectory(third_party/guikit EXCLUDE_FROM_ALL)
+    else()
+        find_package(guikit REQUIRED)
+    endif()
+endif()
+
+if (NOT TARGET guikit::signal)
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../signal/CMakeLists.txt")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../signal" "${CMAKE_CURRENT_BINARY_DIR}/signal" EXCLUDE_FROM_ALL)
+    elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signal/CMakeLists.txt")
+        add_subdirectory(third_party/signal EXCLUDE_FROM_ALL)
+    else()
+        find_package(guikit_signal REQUIRED)
+    endif()
+endif()
+
+set(_INSPECTOR_FREESTANDING OFF)
+if (KEEL_FREESTANDING OR CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    set(_INSPECTOR_FREESTANDING ON)
+endif()
+
+# Helper locating optional keelcpp format libraries from existing targets, third_party/, sibling keelcpp/, or find_package.
+macro(_guikit_inspector_try_keel OPT_VAR TARGET_ALIAS PKG_NAME REL_NAME BUILD_TESTS_VAR)
+    set(_HAVE_${REL_NAME} OFF)
+    if (${OPT_VAR})
+        if (TARGET ${TARGET_ALIAS})
+            set(_HAVE_${REL_NAME} ON)
+        elseif (NOT _INSPECTOR_FREESTANDING)
+            foreach(_CAND_DIR
+                "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${REL_NAME}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/${REL_NAME}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/${REL_NAME}"
+            )
+                if (EXISTS "${_CAND_DIR}/CMakeLists.txt")
+                    set(${BUILD_TESTS_VAR} OFF)
+                    set(KEEL_HDF5_BUILD_BENCHMARKS OFF)
+                    add_subdirectory("${_CAND_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/keel_${REL_NAME}" EXCLUDE_FROM_ALL)
+                    break()
+                endif()
+            endforeach()
+            if (NOT TARGET ${TARGET_ALIAS})
+                find_package(${PKG_NAME} QUIET CONFIG)
+            endif()
+            if (TARGET ${TARGET_ALIAS})
+                set(_HAVE_${REL_NAME} ON)
+            endif()
+        endif()
+    endif()
+endmacro()
+
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_IMAGEFILE   keel::imagefile   keel_imagefile   imagefile   KEEL_IMAGEFILE_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_HDF5        keel::hdf5        keel_hdf5        hdf5        KEEL_HDF5_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_MATFILE     keel::matfile     keel_matfile     matfile     KEEL_MATFILE_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_AUDIOFILE   keel::audiofile   keel_audiofile   audiofile   KEEL_AUDIOFILE_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_DICOM       keel::dicom       keel_dicom       dicom       KEEL_DICOM_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_CSV         keel::csv         keel_csv         csv         KEEL_CSV_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_XLS         keel::xls         keel_xls         xls         KEEL_XLS_BUILD_TESTS)
+_guikit_inspector_try_keel(GUIKIT_INSPECTOR_WITH_AUDIODEVICE keel::audiodevice keel_audiodevice audiodevice KEEL_AUDIODEVICE_BUILD_TESTS)
+
+if (TARGET keel_hdf5 AND TARGET hwy)
+    get_target_property(_HWY_INC hwy INTERFACE_INCLUDE_DIRECTORIES)
+    if (_HWY_INC)
+        target_include_directories(keel_hdf5 SYSTEM PRIVATE ${_HWY_INC})
+    endif()
+endif()
+
+set(GUIKIT_INSPECTOR_SOURCES
+    src/guikit/inspector/inspect_types.cpp
+    src/guikit/inspector/in_memory_inspect_source.cpp
+    src/guikit/inspector/file_inspect_source.cpp
+    src/guikit/inspector/views/tensor_inspector_view.cpp
+    src/guikit/inspector/views/container_inspector_view.cpp
+    src/guikit/inspector/views/signal_inspector_view.cpp
+    src/guikit/inspector/views/image_inspector_view.cpp
+    src/guikit/inspector/views/dicom_inspector_view.cpp
+    src/guikit/inspector/views/inspector_view.cpp
+    src/guikit/inspector/views/inspector_modal.cpp
+)
+
+add_library(guikit_inspector STATIC ${GUIKIT_INSPECTOR_SOURCES})
+add_library(guikit::inspector ALIAS guikit_inspector)
+set_target_properties(guikit_inspector PROPERTIES EXPORT_NAME inspector)
+
+target_compile_features(guikit_inspector PUBLIC cxx_std_20)
+target_include_directories(guikit_inspector
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_link_libraries(guikit_inspector PUBLIC guikit::core guikit::signal)
+
+set(_INSPECTOR_GUIDELINE_ROOTS "")
+macro(_guikit_inspector_bind_priv FLAG_VAR TARGET_ALIAS DEF_NAME)
+    if (${FLAG_VAR} AND TARGET ${TARGET_ALIAS})
+        target_link_libraries(guikit_inspector PRIVATE $<BUILD_INTERFACE:${TARGET_ALIAS}>)
+        target_compile_definitions(guikit_inspector PRIVATE ${DEF_NAME}=1)
+    endif()
+endmacro()
+
+_guikit_inspector_bind_priv(_HAVE_imagefile   keel::imagefile   GUIKIT_INSPECTOR_HAS_IMAGEFILE)
+_guikit_inspector_bind_priv(_HAVE_hdf5        keel::hdf5        GUIKIT_INSPECTOR_HAS_HDF5)
+_guikit_inspector_bind_priv(_HAVE_matfile     keel::matfile     GUIKIT_INSPECTOR_HAS_MATFILE)
+_guikit_inspector_bind_priv(_HAVE_audiofile   keel::audiofile   GUIKIT_INSPECTOR_HAS_AUDIOFILE)
+_guikit_inspector_bind_priv(_HAVE_dicom       keel::dicom       GUIKIT_INSPECTOR_HAS_DICOM)
+_guikit_inspector_bind_priv(_HAVE_csv         keel::csv         GUIKIT_INSPECTOR_HAS_CSV)
+_guikit_inspector_bind_priv(_HAVE_xls         keel::xls         GUIKIT_INSPECTOR_HAS_XLS)
+_guikit_inspector_bind_priv(_HAVE_audiodevice keel::audiodevice GUIKIT_INSPECTOR_HAS_AUDIODEVICE)
+
+foreach(_DEP_TGT guikit::signal guikit::sw)
+    if (TARGET ${_DEP_TGT})
+        get_target_property(_SIG_INCS ${_DEP_TGT} INTERFACE_INCLUDE_DIRECTORIES)
+        foreach(_SINC IN LISTS _SIG_INCS)
+            string(REGEX REPLACE "^\\$<BUILD_INTERFACE:([^>]+)>$" "\\1" _SINC_CLEAN "${_SINC}")
+            if (NOT _SINC_CLEAN MATCHES "^\\$<" AND EXISTS "${_SINC_CLEAN}")
+                list(APPEND _INSPECTOR_GUIDELINE_ROOTS "${_SINC_CLEAN}")
+            endif()
+        endforeach()
+    endif()
+endforeach()
+
+if (COMMAND guikit_enforce_guidelines AND COMMAND keel_enforce_guidelines)
+    guikit_enforce_guidelines(guikit_inspector
+        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ALLOWED_INCLUDE_ROOTS ${_INSPECTOR_GUIDELINE_ROOTS}
+        STANDALONE_HEADERS ${GUIKIT_INSPECTOR_BUILD_TESTS}
+        TEST_NAME guikit_inspector_header_purity_scan
+    )
+endif()
+
+get_target_property(_INSPECTOR_CORE_IMPORTED guikit::core IMPORTED)
+get_target_property(_INSPECTOR_SIG_IMPORTED guikit::signal IMPORTED)
+if (GUIKIT_INSPECTOR_INSTALL AND _INSPECTOR_CORE_IMPORTED AND _INSPECTOR_SIG_IMPORTED)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+
+    install(TARGETS guikit_inspector
+        EXPORT guikitInspectorTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/guikit"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+    install(EXPORT guikitInspectorTargets
+        FILE guikitInspectorTargets.cmake
+        NAMESPACE guikit::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/guikit_inspector"
+    )
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/guikit_inspectorConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/guikit_inspectorConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/guikit_inspector"
+    )
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/guikit_inspectorConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/guikit_inspectorConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/guikit_inspectorConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/guikit_inspector"
+    )
+endif()
+
+if (GUIKIT_INSPECTOR_BUILD_TESTS)
+    add_executable(test_inspector
+        tests/test_inspector.cpp
+    )
+    target_link_libraries(test_inspector PRIVATE guikit::inspector)
+    if (TARGET guikit::sw)
+        target_link_libraries(test_inspector PRIVATE guikit::sw)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_SW=1)
+    endif()
+    if (TARGET keel::matfile)
+        target_link_libraries(test_inspector PRIVATE keel::matfile)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_MATFILE=1)
+    endif()
+    if (TARGET keel::hdf5)
+        target_link_libraries(test_inspector PRIVATE keel::hdf5)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_HDF5=1)
+    endif()
+    if (TARGET keel::dicom)
+        target_link_libraries(test_inspector PRIVATE keel::dicom)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_DICOM=1)
+    endif()
+    if (TARGET keel::imagefile)
+        target_link_libraries(test_inspector PRIVATE keel::imagefile)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_IMAGEFILE=1)
+    endif()
+    if (TARGET keel::audiofile)
+        target_link_libraries(test_inspector PRIVATE keel::audiofile)
+        target_compile_definitions(test_inspector PRIVATE TEST_INSPECTOR_HAS_AUDIOFILE=1)
+    endif()
+    if (COMMAND guikit_enforce_guidelines)
+        guikit_enforce_guidelines(test_inspector
+            ALLOWED_INCLUDE_ROOTS ${_INSPECTOR_GUIDELINE_ROOTS}
+        )
+    endif()
+    add_test(NAME inspector COMMAND test_inspector)
+endif()
