@@ -30,6 +30,12 @@ public:
         keel::discard(onWake);
     }
 
+    /// Switches between non-blocking background loading and immediate synchronous execution (no-op for purely synchronous sources).
+    virtual void SetAsyncEnabled(bool enabled) {
+        keel::discard(enabled);
+    }
+    [[nodiscard]] virtual bool IsAsyncEnabled() const noexcept { return false; }
+
     /// Drains any completed async results onto the UI thread. Returns true when new data arrived.
     virtual bool Pump() noexcept { return false; }
 
@@ -466,8 +472,8 @@ public:
     void SetVirtualFileReader(VirtualFileReader reader);
 
     /// Switches between non-blocking background `keel::Thread` loading and immediate synchronous execution.
-    void SetAsyncEnabled(bool enabled);
-    [[nodiscard]] bool IsAsyncEnabled() const noexcept;
+    void SetAsyncEnabled(bool enabled) override;
+    [[nodiscard]] bool IsAsyncEnabled() const noexcept override;
 
     /// Drops cached file handles and decoded tiles/planes/archives (e.g. on manual refresh).
     void InvalidateAll();

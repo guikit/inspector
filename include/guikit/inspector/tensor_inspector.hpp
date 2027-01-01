@@ -47,6 +47,9 @@ public:
     [[nodiscard]] bool Heatmap() const noexcept { return m_heatmap; }
     void SetHeatmap(bool enabled) noexcept { m_heatmap = enabled; }
 
+    [[nodiscard]] bool ShowStats() const noexcept { return m_showStats; }
+    void SetShowStats(bool enabled) noexcept { m_showStats = enabled; }
+
     [[nodiscard]] InspectNumberFormat NumberFormat() const noexcept { return m_numberFormat; }
     void SetNumberFormat(InspectNumberFormat fmt) noexcept { m_numberFormat = fmt; }
 

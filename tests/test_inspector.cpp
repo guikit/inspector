@@ -894,10 +894,202 @@ void TestFileFormatsFigJsonXmlTextAndRecursiveArchives() {
 #endif
 }
 
+void TestDataInspectorMenuBarAndDomainExports() {
+    auto tmpDirRes = keel::fs_create_temp_dir("guikit_inspector_exports_");
+    KEEL_REQUIRE(tmpDirRes.is_ok());
+    const keel::String dir = tmpDirRes.value().clone();
+
+    InMemoryInspectSource src{};
+
+    // 1. Tensor + Metadata attributes -> CSV, TSV, Metadata JSON
+    {
+        keel::StaticArray<keel::u64, 2> dims{2u, 3u};
+        keel::StaticArray<keel::f64, 6> vals{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+        InspectAttribute attrs[2]{};
+        attrs[0].key = keel::String::from("Units");
+        attrs[0].valueText = keel::String::from("m/s^2");
+        attrs[1].key = keel::String::from("Notes");
+        attrs[1].valueText = keel::String::from("Line1\n\"Quoted\"");
+        src.PutTensorF64(
+            "mem://matrix",
+            {},
+            "AccelMatrix",
+            dims.as_ref(),
+            vals.as_ref(),
+            false,
+            keel::ArrayRef<InspectAttribute>(attrs, 2u)
+        );
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://matrix");
+
+        const keel::String csvOut = keel::format("{}/slice.csv", dir.as_ref());
+        const keel::String tsvOut = keel::format("{}/slice.tsv", dir.as_ref());
+        const keel::String jsonOut = keel::format("{}/meta.json", dir.as_ref());
+        KEEL_CHECK(insp.ExportDelimitedSlice(src, csvOut.as_ref(), ','));
+        KEEL_CHECK(insp.ExportDelimitedSlice(src, tsvOut.as_ref(), '\t'));
+        KEEL_CHECK(insp.ExportMetadataJson(src, jsonOut.as_ref()));
+
+        auto csvText = keel::fs_read_text(csvOut.as_ref());
+        auto tsvText = keel::fs_read_text(tsvOut.as_ref());
+        auto jsonText = keel::fs_read_text(jsonOut.as_ref());
+        KEEL_REQUIRE(csvText.is_ok() && tsvText.is_ok() && jsonText.is_ok());
+        KEEL_CHECK(csvText.value().as_ref().find(",") != keel::kInvalidIndex);
+        KEEL_CHECK(tsvText.value().as_ref().find("\t") != keel::kInvalidIndex);
+        KEEL_CHECK(jsonText.value().as_ref().find("m/s^2") != keel::kInvalidIndex);
+        KEEL_CHECK(jsonText.value().as_ref().find("\\\"Quoted\\\"") != keel::kInvalidIndex);
+    }
+
+    // 2. Image -> PNG export
+    {
+        keel::Array<keel::u8> rgb(16u * 12u * 3u, 0u);
+        for (keel::usize i = 0u; i < rgb.size(); ++i) {
+            rgb[i] = keel::as<keel::u8>((i * 17u) & 0xFFu);
+        }
+        src.PutImageU8("mem://img", {}, "TestImg", 16u, 12u, 3u, 1u, rgb.as_ref());
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://img");
+        const keel::String pngOut = keel::format("{}/img.png", dir.as_ref());
+        KEEL_CHECK(insp.ExportImagePng(src, pngOut.as_ref()));
+        auto pngBytes = keel::fs_read_file(pngOut.as_ref());
+        KEEL_REQUIRE(pngBytes.is_ok() && pngBytes.value().size() > 24u);
+        KEEL_CHECK(pngBytes.value()[0] == 0x89u && pngBytes.value()[1] == 'P' &&
+                   pngBytes.value()[2] == 'N' && pngBytes.value()[3] == 'G');
+    }
+
+    // 3. Figure -> PNG & SVG export
+    {
+        guikit::plot::FigureDocument fig{};
+        fig.name = keel::String::from("WavePlot");
+        auto& ax = fig.AddAxes("Sine");
+        const keel::f64 xs[3] = {0.0, 0.5, 1.0};
+        const keel::f64 ys[3] = {0.0, 1.0, 0.0};
+        ax.AddLine("S", keel::ArrayRef<keel::f64>(xs, 3u), keel::ArrayRef<keel::f64>(ys, 3u));
+        src.PutFigure("mem://fig", {}, "WavePlot", fig);
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://fig");
+        const keel::String figPng = keel::format("{}/fig.png", dir.as_ref());
+        const keel::String figSvg = keel::format("{}/fig.svg", dir.as_ref());
+        KEEL_CHECK(insp.ExportFigurePng(src, figPng.as_ref(), 400u, 300u));
+        KEEL_CHECK(insp.ExportFigureSvg(src, figSvg.as_ref(), 400u, 300u));
+
+        auto pngBytes = keel::fs_read_file(figPng.as_ref());
+        auto svgText = keel::fs_read_text(figSvg.as_ref());
+        KEEL_REQUIRE(pngBytes.is_ok() && pngBytes.value().size() > 24u);
+        KEEL_CHECK(pngBytes.value()[0] == 0x89u && pngBytes.value()[1] == 'P');
+        KEEL_REQUIRE(svgText.is_ok());
+        KEEL_CHECK(svgText.value().as_ref().find("<svg") != keel::kInvalidIndex);
+    }
+
+    // 4. Signal -> IEEE Float32 RIFF WAV export
+    {
+        keel::Array<keel::f32> planar(512u * 2u, 0.25f);
+        src.PutSignalF32("mem://sig", {}, "StereoClip", 48000.0, 2u, 512u, planar.as_ref());
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://sig");
+        const keel::String wavOut = keel::format("{}/clip.wav", dir.as_ref());
+        KEEL_CHECK(insp.ExportSignalWav(src, wavOut.as_ref()));
+        auto wavBytes = keel::fs_read_file(wavOut.as_ref());
+        KEEL_REQUIRE(wavBytes.is_ok());
+        KEEL_CHECK(wavBytes.value().size() == 44u + 512u * 2u * sizeof(keel::f32));
+        KEEL_CHECK(wavBytes.value()[0] == 'R' && wavBytes.value()[1] == 'I' &&
+                   wavBytes.value()[8] == 'W' && wavBytes.value()[9] == 'A');
+    }
+
+    // 5. Raw Bytes + Unified Toolbar/MenuBar + inline RenderNavigationControls render pass
+    {
+        const keel::u8 rawPayload[8] = {0xDEu, 0xADu, 0xBEu, 0xEFu, 0x01u, 0x02u, 0x03u, 0x04u};
+        src.PutBytes("mem://raw", {}, "Blob", keel::ByteRef(rawPayload, 8u));
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://raw");
+        const keel::String binOut = keel::format("{}/blob.bin", dir.as_ref());
+        KEEL_CHECK(insp.ExportRawBytes(src, binOut.as_ref()));
+        auto binBytes = keel::fs_read_file(binOut.as_ref());
+        KEEL_REQUIRE(binBytes.is_ok() && binBytes.value().size() == 8u);
+        KEEL_CHECK(binBytes.value()[0] == 0xDEu && binBytes.value()[3] == 0xEFu);
+
+        NullCanvas nc{};
+        Context ui{};
+        ui.BindCanvas(&nc);
+        DataInspectorOptions opts{};
+        opts.showNavigationBar = false;
+        opts.showExtractButton = false;
+
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        {
+            auto tb = Toolbar(ui, {.style = ToolbarStyle::Header, .overflow = ToolbarOverflow::Clip, .size = UiSize::Sm});
+            {
+                auto mb = MenuBar(ui, {.overflow = MenuBarOverflow::Clip, .size = UiSize::Sm});
+                if (auto vm = mb.Menu("View")) {
+                    insp.RenderViewMenuItems(vm, ui);
+                }
+                if (auto em = mb.Menu("Export")) {
+                    insp.RenderExportMenuItems(em, ui, src, dir.as_ref());
+                }
+            }
+            tb.Separator();
+            insp.RenderNavigationControls(ui, src, opts);
+        }
+        insp.Render(ui, src, opts);
+        ui.EndFrame(nc);
+        ui.ClearCanvas();
+    }
+
+    // 6. Container carrying both child nodes and metadata attributes -> independent Nodes / Meta view modes
+    {
+        InspectChildItem kids[1]{};
+        kids[0].name = keel::String::from("dataset_1");
+        kids[0].typeLabel = keel::String::from("Float64");
+        kids[0].canDrill = false;
+        InspectAttribute attrs[1]{};
+        attrs[0].key = keel::String::from("Author");
+        attrs[0].valueText = keel::String::from("KeelLab");
+        src.PutContainer(
+            "mem://h5root",
+            {},
+            "root.h5",
+            "HDF5",
+            keel::ArrayRef<InspectChildItem>(kids, 1u),
+            keel::ArrayRef<InspectAttribute>(attrs, 1u)
+        );
+
+        DataInspector insp{};
+        insp.OpenTarget("mem://h5root");
+        NullCanvas nc{};
+        Context ui{};
+        ui.BindCanvas(&nc);
+
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        insp.Render(ui, src);
+        ui.EndFrame(nc);
+        KEEL_CHECK(insp.Container().ActiveTab() == ContainerInspectorTab::Nodes);
+
+        insp.SetViewMode(InspectViewMode::Meta);
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        insp.Render(ui, src);
+        ui.EndFrame(nc);
+        KEEL_CHECK(insp.Container().ActiveTab() == ContainerInspectorTab::Meta);
+
+        insp.SetViewMode(InspectViewMode::Nodes);
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        insp.Render(ui, src);
+        ui.EndFrame(nc);
+        KEEL_CHECK(insp.Container().ActiveTab() == ContainerInspectorTab::Nodes);
+        ui.ClearCanvas();
+    }
+
+    keel::discard(keel::fs_remove_all(dir.as_ref()));
+}
+
 int main() {
     TestFileClassificationSafety();
     TestInspectorInMemoryAllNineViewsAndSharedTextSession();
     TestFileFormatsFigJsonXmlTextAndRecursiveArchives();
+    TestDataInspectorMenuBarAndDomainExports();
     if (g_testFailures == 0) {
         keel::println("[PASS] test_inspector (0 failures)");
         return 0;

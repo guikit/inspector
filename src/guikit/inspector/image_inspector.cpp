@@ -97,10 +97,12 @@ void ImageInspector::Render(
         }
     };
 
+    bool collapsed = !m_showSidebar;
     ImageViewOptions ivOpts{};
     ivOpts.showSidebar = true;
     ivOpts.sidebarCollapsible = true;
-    ivOpts.sidebarInitiallyCollapsed = !m_showSidebar;
+    ivOpts.sidebarInitiallyCollapsed = collapsed;
+    ivOpts.sidebarCollapsed = &collapsed;
     ivOpts.sidebarWidth = 280.0f;
     ivOpts.showTopToolbar = true;
     ivOpts.toolbarSize = UiSize::Sm;
@@ -111,6 +113,7 @@ void ImageInspector::Render(
     ivOpts.border = {.width = 0.0f};
 
     ImageView(ui, m_plane.AsImageViewData(), m_imgParams, ivOpts);
+    m_showSidebar = !collapsed;
 
     if (pending) {
         ui.RequestRepaint(2);

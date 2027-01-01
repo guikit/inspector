@@ -224,10 +224,12 @@ void DicomInspector::Render(
             });
             return;
         }
+        bool collapsed = !m_showToneSidebar;
         ImageViewOptions ivOpts{};
         ivOpts.showSidebar = true;
         ivOpts.sidebarCollapsible = true;
-        ivOpts.sidebarInitiallyCollapsed = !m_showToneSidebar;
+        ivOpts.sidebarInitiallyCollapsed = collapsed;
+        ivOpts.sidebarCollapsed = &collapsed;
         ivOpts.sidebarWidth = 268.0f;
         ivOpts.showTopToolbar = true;
         ivOpts.toolbarSize = UiSize::Sm;
@@ -237,6 +239,7 @@ void DicomInspector::Render(
         ivOpts.height = SizeMode::Stretch;
         ivOpts.border = {.width = 0.0f};
         ImageView(ui, m_plane.AsImageViewData(), m_imgParams, ivOpts);
+        m_showToneSidebar = !collapsed;
     };
 
     auto renderTagsDrawer = [&]() {

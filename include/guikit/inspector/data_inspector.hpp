@@ -5,6 +5,7 @@
 #include "guikit/inspector/inspect_source.hpp"
 #include "guikit/inspector/inspect_text_session.hpp"
 #include "guikit/inspector/inspect_types.hpp"
+#include "guikit/overlays/context_menu.hpp"
 #include "keel/array.h"
 #include "keel/core.h"
 #include "keel/function.h"
@@ -26,6 +27,8 @@ class HexInspector;
 
 /// Chrome, editing policy, and host-integration options for `DataInspector`.
 struct DataInspectorOptions {
+    bool showNavigationBar = true;
+    bool showExtractButton = true;
     bool showFullscreenButton = false;
     bool showCloseButton = false;
     bool isFullscreen = false;
@@ -76,9 +79,105 @@ public:
     bool SaveDirtyChanges(IInspectSource& source);
     void DiscardDirtyChanges() noexcept;
 
+    [[nodiscard]] bool CanNavigateUp() const noexcept { return !m_path.empty(); }
+    [[nodiscard]] bool CanNavigateBack() const noexcept { return !m_navStack.empty() && m_navCursor > 0u; }
+    [[nodiscard]] bool CanNavigateForward() const noexcept { return !m_navStack.empty() && (m_navCursor + 1u) < m_navStack.size(); }
+
     bool NavigateUp();
     bool NavigateBack();
     bool NavigateForward();
+
+    /// Synchronizes `Snapshot()` with `source` for the current target if needed.
+    void SyncSnapshot(Context& ui, IInspectSource& source);
+
+    /// Renders inline `Back / Forward / Up`, `AddressBar` breadcrumbs, and `Representation` combobox
+    /// inside an external horizontal container or `Toolbar` (used when `opts.showNavigationBar == false`).
+    void RenderNavigationControls(
+        Context& ui,
+        IInspectSource& source,
+        const DataInspectorOptions& opts = {}
+    );
+
+    /// Populates a `View` dropdown menu with visual panels and display options of the active domain inspector.
+    void RenderViewMenuItems(MenuScope& menu, Context& ui);
+
+    /// Populates an `Export` dropdown menu with context-aware extraction and format-conversion commands.
+    void RenderExportMenuItems(
+        MenuScope& menu,
+        Context& ui,
+        IInspectSource& source,
+        keel::StringRef defaultDirectory = {}
+    );
+
+    /// Launches the async OS folder/file dialog to extract the active archive or archive entry to disk.
+    void TriggerExtractDialog(
+        Context& ui,
+        IInspectSource& source,
+        keel::StringRef defaultDirectory = {}
+    );
+
+    /// Exports the active 2D tensor/table slice as CSV (`delimiter = ','`) or TSV (`delimiter = '\t'`).
+    bool ExportDelimitedSlice(
+        IInspectSource& source,
+        keel::StringRef destPath,
+        char delimiter = ',',
+        keel::u32 maxRows = 4096u,
+        keel::u32 maxCols = 512u,
+        keel::String* outError = nullptr
+    );
+
+    /// Exports the active raster image page or DICOM slice (with active Window/Level, Gamma, Colormap & orientation) as PNG.
+    bool ExportImagePng(
+        IInspectSource& source,
+        keel::StringRef destPngPath,
+        keel::String* outError = nullptr
+    );
+
+    /// Exports the active `.fig` / `FigureDocument` scene as raster PNG.
+    bool ExportFigurePng(
+        IInspectSource& source,
+        keel::StringRef destPngPath,
+        keel::u32 widthPx = 1400u,
+        keel::u32 heightPx = 980u,
+        keel::String* outError = nullptr
+    );
+
+    /// Exports the active `.fig` / `FigureDocument` scene as vector SVG.
+    bool ExportFigureSvg(
+        IInspectSource& source,
+        keel::StringRef destSvgPath,
+        keel::u32 widthPx = 1200u,
+        keel::u32 heightPx = 800u,
+        keel::String* outError = nullptr
+    );
+
+    /// Exports the active audio/signal stream (or active time selection if non-empty) as IEEE Float32 RIFF WAV.
+    bool ExportSignalWav(
+        IInspectSource& source,
+        keel::StringRef destWavPath,
+        keel::String* outError = nullptr
+    );
+
+    /// Exports the active node's attributes / DICOM tags and summary metadata as formatted UTF-8 JSON.
+    bool ExportMetadataJson(
+        IInspectSource& source,
+        keel::StringRef destJsonPath,
+        keel::String* outError = nullptr
+    );
+
+    /// Streams the active node's raw bytes (`QueryByteWindow`) to `destFilePath`.
+    bool ExportRawBytes(
+        IInspectSource& source,
+        keel::StringRef destFilePath,
+        keel::String* outError = nullptr
+    );
+
+    /// Saves a copy of the active text/markdown document (including unsaved edits) or raw stream to `destFilePath`.
+    bool SaveCopyAs(
+        IInspectSource& source,
+        keel::StringRef destFilePath,
+        keel::String* outError = nullptr
+    );
 
     void Render(
         Context& ui,
@@ -133,7 +232,19 @@ private:
     void ExecutePendingIntent(const DataInspectorOptions& opts);
     void NavigateRelativeMarkdownLink(keel::StringRef relLink);
     void StopSignalPlaybackIfAllocated() noexcept;
+    [[nodiscard]] bool CanShowNodesView() const noexcept;
+    [[nodiscard]] bool CanShowMetaView() const noexcept;
+    [[nodiscard]] bool IsMetaViewActive() const noexcept;
     [[nodiscard]] InspectNodeKind EffectiveViewKind() const noexcept;
+    [[nodiscard]] keel::String SuggestedExportStem() const;
+    bool ExportFigureImpl(
+        IInspectSource& source,
+        keel::StringRef destPath,
+        bool asSvg,
+        keel::u32 widthPx,
+        keel::u32 heightPx,
+        keel::String* outError
+    );
 
     keel::String m_rootUri{};
     keel::Array<InspectStep> m_path{};

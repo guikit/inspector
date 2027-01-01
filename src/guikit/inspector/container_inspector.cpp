@@ -59,15 +59,15 @@ void ContainerInspector::RenderToolbarControls(
     ToolbarScope& tb,
     const InspectNodeSnapshot& snapshot
 ) {
-    const bool hasItems = !snapshot.children.empty();
-    const bool hasAttrs = !snapshot.attributes.empty();
-    if (hasItems && hasAttrs) {
-        tb.Option(m_tab, ContainerInspectorTab::Items, {
-            .text = keel::format("Items ({})", snapshot.children.size()).as_ref(),
+    const bool hasNodes = !snapshot.children.empty();
+    const bool hasMeta = !snapshot.attributes.empty();
+    if (hasNodes && hasMeta) {
+        tb.Option(m_tab, ContainerInspectorTab::Nodes, {
+            .text = "Nodes",
             .icon = Icon::Folder()
         });
-        tb.Option(m_tab, ContainerInspectorTab::Attributes, {
-            .text = keel::format("Attributes ({})", snapshot.attributes.size()).as_ref(),
+        tb.Option(m_tab, ContainerInspectorTab::Meta, {
+            .text = "Meta",
             .icon = Icon::Info()
         });
     }
@@ -79,13 +79,13 @@ void ContainerInspector::Render(
     DrillCallback onDrill,
     bool showInternalToolbar
 ) {
-    const bool hasItems = !snapshot.children.empty();
-    const bool hasAttrs = !snapshot.attributes.empty();
+    const bool hasNodes = !snapshot.children.empty();
+    const bool hasMeta = !snapshot.attributes.empty();
     ContainerInspectorTab effTab = m_tab;
-    if (effTab == ContainerInspectorTab::Items && !hasItems && hasAttrs) {
-        effTab = ContainerInspectorTab::Attributes;
-    } else if (effTab == ContainerInspectorTab::Attributes && !hasAttrs && hasItems) {
-        effTab = ContainerInspectorTab::Items;
+    if (effTab == ContainerInspectorTab::Nodes && !hasNodes && hasMeta) {
+        effTab = ContainerInspectorTab::Meta;
+    } else if (effTab == ContainerInspectorTab::Meta && !hasMeta && hasNodes) {
+        effTab = ContainerInspectorTab::Nodes;
     }
 
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
@@ -101,31 +101,27 @@ void ContainerInspector::Render(
         });
         keel::discard(topBar);
 
-        if (showInternalToolbar && hasItems && hasAttrs) {
-            if (Button(ui, ui.Format("Items ({})", snapshot.children.size()), {
-                    .icon = Icon::Folder(),
-                    .size = UiSize::Sm,
-                    .style = effTab == ContainerInspectorTab::Items ? ButtonStyle::Soft : ButtonStyle::Ghost,
-                    .variant = effTab == ContainerInspectorTab::Items ? UiVariant::Primary : UiVariant::Default
-                }).clicked) {
-                m_tab = ContainerInspectorTab::Items;
-                effTab = m_tab;
-            }
-            if (Button(ui, ui.Format("Attributes ({})", snapshot.attributes.size()), {
-                    .icon = Icon::Info(),
-                    .size = UiSize::Sm,
-                    .style = effTab == ContainerInspectorTab::Attributes ? ButtonStyle::Soft : ButtonStyle::Ghost,
-                    .variant = effTab == ContainerInspectorTab::Attributes ? UiVariant::Primary : UiVariant::Default
-                }).clicked) {
-                m_tab = ContainerInspectorTab::Attributes;
+        if (showInternalToolbar && hasNodes && hasMeta) {
+            constexpr keel::StringRef kTabLabels[2] = {"Nodes", "Meta"};
+            keel::i32 activeIdx = (effTab == ContainerInspectorTab::Meta) ? 1 : 0;
+            if (Select(
+                    ui,
+                    activeIdx,
+                    keel::ArrayRef<keel::StringRef>(kTabLabels, 2u),
+                    SelectOptions{
+                        .size = UiSize::Sm,
+                        .width = AxisSize::Fixed(104.0f)
+                    }
+                ).changed) {
+                m_tab = (activeIdx == 1) ? ContainerInspectorTab::Meta : ContainerInspectorTab::Nodes;
                 effTab = m_tab;
             }
         }
 
         InputField(ui, m_filterQuery, {
-            .placeholder = effTab == ContainerInspectorTab::Items
-                ? "Filter items by name, type, or preview..."
-                : "Filter attributes / tags...",
+            .placeholder = effTab == ContainerInspectorTab::Nodes
+                ? "Filter nodes by name, type, or preview..."
+                : "Filter metadata / tags...",
             .prefix = Icon::Search(),
             .blurOnSubmit = false,
             .showPlaceholderWhenFocused = true,
@@ -133,19 +129,6 @@ void ContainerInspector::Render(
             .size = UiSize::Sm,
             .width = SizeMode::Stretch
         });
-
-        if (!snapshot.formatBadge.empty()) {
-            Tag(ui, snapshot.formatBadge.as_ref(), {
-                .size = UiSize::Sm,
-                .variant = UiVariant::Primary
-            });
-        }
-        if (!snapshot.subtitle.empty()) {
-            Text(ui, snapshot.subtitle.as_ref(), {
-                .role = TextRole::LabelSmall,
-                .variant = UiVariant::Muted
-            });
-        }
     }
 
     const keel::StringRef query = m_filterQuery.as_ref().trim();
@@ -204,7 +187,7 @@ void ContainerInspector::Render(
             .selectedRow = m_selectedItemRow,
             .sortColumn = m_sortCol,
             .sortDirection = m_sortDir,
-            .emptyText = "No matching items",
+            .emptyText = "No matching nodes",
             .size = UiSize::Sm,
             .width = SizeMode::Stretch,
             .height = SizeMode::Stretch,

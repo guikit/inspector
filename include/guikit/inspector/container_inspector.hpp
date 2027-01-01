@@ -11,9 +11,11 @@
 
 namespace guikit::inspector {
 
-/// Active tab when a container carries both child items and metadata attributes/tags.
+/// Active tab when a container carries both child nodes and metadata attributes/tags.
 enum class ContainerInspectorTab : keel::u8 {
+    Nodes      = 0u,
     Items      = 0u,
+    Meta       = 1u,
     Attributes = 1u
 };
 

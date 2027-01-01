@@ -29,7 +29,8 @@ enum class InspectNodeKind : keel::u8 {
 /// Active visual representation override chosen by the user (`View As`).
 enum class InspectViewMode : keel::u8 {
     Auto      = 0u, ///< Follow `InspectNodeSnapshot::kind`
-    Container = 1u, ///< Force hierarchy / attributes / tags table
+    Nodes     = 1u, ///< Force hierarchical child nodes table
+    Container = 1u, ///< Legacy alias for `Nodes`
     Tensor    = 2u, ///< Force virtualized numeric / string 2D grid
     Signal    = 3u, ///< Force Waveform + Spectrogram analyzer
     Image     = 4u, ///< Force 2D Image Viewer
@@ -37,7 +38,8 @@ enum class InspectViewMode : keel::u8 {
     Figure    = 6u, ///< Force interactive Scientific Figure canvas
     Text      = 7u, ///< Force syntax-highlighted Code / Text editor
     Markdown  = 8u, ///< Force Markdown Preview / Split / Source inspector
-    Hex       = 9u  ///< Force virtualized Hex & Data Interpreter inspector
+    Hex       = 9u, ///< Force virtualized Hex & Data Interpreter inspector
+    Meta      = 10u ///< Force node attributes / metadata / tags table
 };
 
 /// Bitmask of representations supported by an `InspectNodeSnapshot`.

@@ -71,6 +71,9 @@ public:
     [[nodiscard]] bool ShowWhitespace() const noexcept { return m_showWhitespace; }
     void SetShowWhitespace(bool show) noexcept { m_showWhitespace = show; }
 
+    [[nodiscard]] bool CodeFolding() const noexcept { return m_codeFolding; }
+    void SetCodeFolding(bool enabled) noexcept { m_codeFolding = enabled; }
+
     [[nodiscard]] InspectTextSession& OwnedSession() noexcept { return m_ownedSession; }
 
 private:

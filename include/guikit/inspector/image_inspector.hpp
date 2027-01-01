@@ -44,6 +44,8 @@ public:
     [[nodiscard]] bool ShowSidebar() const noexcept { return m_showSidebar; }
     void SetShowSidebar(bool show) noexcept { m_showSidebar = show; }
 
+    [[nodiscard]] const ImageViewParams& ViewParams() const noexcept { return m_imgParams; }
+
 private:
     ImageViewParams m_imgParams{};
     keel::u32 m_pageIndex = 0u;

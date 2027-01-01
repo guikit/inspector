@@ -47,8 +47,13 @@ public:
 
     void ApplyWindowLevel(keel::f32 windowWidth, keel::f32 windowCenter) noexcept;
 
+    [[nodiscard]] bool ShowToneSidebar() const noexcept { return m_showToneSidebar; }
+    void SetShowToneSidebar(bool show) noexcept { m_showToneSidebar = show; }
+
     [[nodiscard]] bool ShowTagsPanel() const noexcept { return m_showTagsPanel; }
     void SetShowTagsPanel(bool show) noexcept { m_showTagsPanel = show; }
+
+    [[nodiscard]] const ImageViewParams& ViewParams() const noexcept { return m_imgParams; }
 
 private:
     ImageViewParams m_imgParams{};
