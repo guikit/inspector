@@ -109,7 +109,9 @@ void InspectTextSession::Reset() noexcept {
     m_isWindowed = false;
     m_loaded = false;
     m_editingUnlocked = false;
+    m_hasPendingWindowRequest = false;
     m_windowOffset = 0u;
+    m_requestedWindowOffset = 0u;
     m_totalBytes = 0u;
     m_saveError.clear();
     m_flatCacheRev = 0xFFFFFFFFFFFFFFFFULL;
@@ -134,6 +136,8 @@ void InspectTextSession::ApplyPayload(
     m_writable = payload.writable && !payload.isWindowed && (editMode != InspectorEditMode::ReadOnly);
     m_isWindowed = payload.isWindowed;
     m_windowOffset = payload.windowOffset;
+    m_requestedWindowOffset = payload.windowOffset;
+    m_hasPendingWindowRequest = false;
     m_totalBytes = payload.totalBytes > 0u
         ? payload.totalBytes
         : keel::as<keel::u64>(payload.utf8Text.size());
@@ -156,14 +160,17 @@ bool InspectTextSession::EnsureLoaded(
     keel::String key = FormatInspectPathKey(rootUri, path);
     const keel::u64 gen = source.Generation();
 
-    if (m_loaded && m_targetKey == key) {
+    if (m_loaded && m_targetKey == key && !m_hasPendingWindowRequest) {
         if (m_syncedGen == gen || IsDirty()) {
             return true;
         }
     }
 
+    const keel::u64 askOffset = (m_targetKey == key && m_hasPendingWindowRequest)
+        ? m_requestedWindowOffset
+        : ((m_targetKey == key) ? m_windowOffset : 0u);
     InspectTextPayload payload{};
-    if (source.QueryTextData(rootUri, path, m_windowOffset, kDefaultWindowBytes, payload, outPending)) {
+    if (source.QueryTextData(rootUri, path, askOffset, kDefaultWindowBytes, payload, outPending)) {
         const bool preserveUnlock = (m_loaded && m_targetKey == key && m_editingUnlocked);
         ApplyPayload(keel::move(key), gen, payload, editMode);
         if (preserveUnlock && m_writable) {
@@ -182,6 +189,8 @@ bool InspectTextSession::LoadWindow(
     bool& outPending
 ) {
     outPending = false;
+    m_requestedWindowOffset = windowOffset;
+    m_hasPendingWindowRequest = true;
     InspectTextPayload payload{};
     if (source.QueryTextData(rootUri, path, windowOffset, kDefaultWindowBytes, payload, outPending)) {
         keel::String key = FormatInspectPathKey(rootUri, path);

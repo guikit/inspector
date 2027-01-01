@@ -8,9 +8,11 @@
 #include "keel/encoding.h"
 #include "keel/filetype.h"
 #include "keel/fs.h"
+#include "keel/hash_map.h"
 #include "keel/json.h"
 #include "keel/ref.h"
 #include "keel/string.h"
+#include "keel/sync.h"
 
 #if defined(GUIKIT_INSPECTOR_HAS_ARCHIVE)
 #include "keel/archive.h"
@@ -72,12 +74,35 @@ enum class DetectedFormat : keel::u8 {
     Text
 };
 
-/// Maximum file size loaded eagerly into `guikit::TextDocument` before switching to read-only 256 KiB windows.
+/// Maximum file size loaded eagerly into `guikit::TextDocument` or structured JSON/XML DOM
+/// before switching to read-only 256 KiB streaming windows.
 inline constexpr keel::u64 kMaxEditableTextBytes = 32ULL * 1024ULL * 1024ULL;
+inline constexpr keel::u64 kMaxStructuredDomBytes = 32ULL * 1024ULL * 1024ULL;
+
+#if defined(GUIKIT_INSPECTOR_HAS_ARCHIVE)
+struct ArchiveDirNode {
+    keel::String path{};
+    keel::String name{};
+    keel::Array<keel::u32> subDirs{};
+    keel::Array<keel::usize> files{};
+    keel::u64 recursiveFileCount = 0u;
+    keel::u64 recursiveUncompressedBytes = 0u;
+};
+
+struct ArchiveTreeIndex {
+    keel::Array<ArchiveDirNode> dirs{};
+    keel::HashMap<keel::String, keel::u32> dirPathToNode{};
+    keel::HashMap<keel::String, keel::usize> filePathToEntry{};
+    keel::u64 totalFileCount = 0u;
+    keel::u64 totalUncompressedBytes = 0u;
+    keel::u64 totalCompressedBytes = 0u;
+};
+#endif
 
 /// Unified byte-backed inspection target representing either a top-level file on disk
 /// or an in-memory buffer extracted from a parent `.zip` / `.tar*` / `.7z` archive.
 struct LoadedTarget {
+    mutable keel::Mutex ioMutex{}; ///< Per-target I/O lock (never blocks global UI cache lookups!)
     keel::String cacheKey{};
     keel::String diskPath{};    ///< Non-empty only when backed directly by host filesystem
     keel::String displayName{}; ///< Leaf filename (e.g. "report.md" or "experiment.fig")
@@ -86,6 +111,7 @@ struct LoadedTarget {
     keel::FileTypeInfo typeInfo{};
     DetectedFormat kind = DetectedFormat::Binary;
     bool ok = false;
+    bool domSkippedLargeFile = false;
     keel::String errorMsg{};
 
     /// Owned raw bytes when extracted from an archive, read via `VirtualFileReader`, or cached for DOM formats.
@@ -102,6 +128,7 @@ struct LoadedTarget {
 
 #if defined(GUIKIT_INSPECTOR_HAS_ARCHIVE)
     keel::archive::ArchiveReader archiveReader{};
+    ArchiveTreeIndex archiveIndex{};
 #endif
 
 #if defined(GUIKIT_INSPECTOR_HAS_FIGFILE)
@@ -195,9 +222,19 @@ bool MatchArchiveFileEntryPrefix(
     keel::usize& outEntryIndex,
     keel::String& outEntryPath
 );
+[[nodiscard]] bool HasArchiveDirectoryPrefix(
+    const LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath
+);
 [[nodiscard]] InspectNodeSnapshot ComputeArchiveNode(
     const LoadedTarget& target,
     keel::ArrayRef<InspectStep> subPath
+);
+bool ExtractArchiveSubtreeToDir(
+    const LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath,
+    keel::StringRef destDir,
+    keel::String& outError
 );
 
 // format_fig.cpp

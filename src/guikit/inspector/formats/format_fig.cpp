@@ -221,6 +221,10 @@ void PopulatePlotSeries(guikit::plot::AxesDocument& dstAx, const keel::figfile::
         return;
     }
     added->visible = fs.visible;
+    added->rightYAxis = fs.right_y_axis;
+    if (fs.series_index >= 1) {
+        added->seriesIndex = fs.series_index;
+    }
     if (!fs.label.empty()) {
         added->label = fs.label.clone();
     }
@@ -256,6 +260,10 @@ guikit::plot::FigureDocument ConvertFigToPlotDoc(const keel::figfile::FigFigure&
     if (ff.has_bg_color) {
         doc.bgColor = ToPlotColor(ff.bg_color);
     }
+    if (!ff.super_title.empty()) {
+        doc.superTitle = ff.super_title.clone();
+        doc.superTitleVisible = true;
+    }
 
     for (keel::usize ai = 0u; ai < ff.axes.size(); ++ai) {
         const auto& fa = ff.axes[ai];
@@ -263,12 +271,14 @@ guikit::plot::FigureDocument ConvertFigToPlotDoc(const keel::figfile::FigFigure&
         ax.visible = fa.visible;
         ax.polar = fa.is_polar;
         ax.is3D = fa.is_3d;
+        ax.yyEnabled = fa.yy_enabled;
         ax.boxOn = fa.box_on;
         ax.xGrid = fa.x_grid;
         ax.yGrid = fa.y_grid;
         ax.zGrid = fa.z_grid;
         ax.xLog = fa.x_log;
         ax.yLog = fa.y_log;
+        ax.y2Log = fa.y2_log;
         ax.zLog = fa.z_log;
         ax.xReverse = fa.x_reverse;
         ax.yReverse = fa.y_reverse;
@@ -276,13 +286,28 @@ guikit::plot::FigureDocument ConvertFigToPlotDoc(const keel::figfile::FigFigure&
         ax.colorbarVisible = fa.colorbar_visible;
         ax.xLabel = fa.xlabel.clone();
         ax.yLabel = fa.ylabel.clone();
+        ax.yLabel2 = fa.y2label.clone();
         ax.zLabel = fa.zlabel.clone();
+        if (!fa.colormap_name.empty()) {
+            ax.colormapName = fa.colormap_name.clone();
+        } else if (!ff.colormap_name.empty()) {
+            ax.colormapName = ff.colormap_name.clone();
+        }
+        if (fa.has_y_left_color) {
+            ax.hasYLeftColor = true;
+            ax.yLeftColor = ToPlotColor(fa.y_left_color);
+        }
+        if (fa.has_y_right_color) {
+            ax.hasYRightColor = true;
+            ax.yRightColor = ToPlotColor(fa.y_right_color);
+        }
         ax.posLeft = fa.position_norm[0];
         ax.posBottom = fa.position_norm[1];
         ax.posWidth = fa.position_norm[2];
         ax.posHeight = fa.position_norm[3];
         if (fa.has_xlim) ax.SetXLim(fa.xlim[0], fa.xlim[1]);
         if (fa.has_ylim) ax.SetYLim(fa.ylim[0], fa.ylim[1]);
+        if (fa.has_y2lim) ax.SetY2Lim(fa.y2lim[0], fa.y2lim[1]);
         if (fa.has_zlim) ax.SetZLim(fa.zlim[0], fa.zlim[1]);
         if (fa.has_clim) ax.SetCLim(fa.clim[0], fa.clim[1]);
         if (fa.is_3d) ax.SetView3D(fa.azimuth_deg, fa.elevation_deg);

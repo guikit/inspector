@@ -220,6 +220,12 @@ bool OpenJsonTarget(LoadedTarget& target, const FileInspectSource::VirtualFileRe
     if (!OpenTextOrMarkdownTarget(target, false, virtualReader)) {
         return false;
     }
+    if (target.totalByteSize > kMaxStructuredDomBytes) {
+        target.jsonParsed = false;
+        target.domSkippedLargeFile = true;
+        target.ok = true;
+        return true;
+    }
     if (!EnsureAllTargetBytes(target, virtualReader)) {
         return false;
     }
@@ -252,7 +258,17 @@ InspectNodeSnapshot ComputeJsonNode(
 ) {
     InspectNodeSnapshot snap{};
     if (!target.jsonParsed) {
-        return ComputeTextOrMarkdownNode(target, false);
+        snap = ComputeTextOrMarkdownNode(target, false);
+        snap.formatBadge = keel::String::from("JSON");
+        snap.text.languageHint = keel::String::from("json");
+        if (target.domSkippedLargeFile) {
+            PushAttr(
+                snap.attributes,
+                "StructuredDOM",
+                "Skipped (> 32 MiB) — streaming in windowed Text & Hex mode"
+            );
+        }
+        return snap;
     }
 
     const keel::json::Value* node = TraverseJsonPath(target.jsonRoot, subPath);
@@ -440,6 +456,12 @@ bool OpenXmlTarget(LoadedTarget& target, const FileInspectSource::VirtualFileRea
         return false;
     }
 #if defined(GUIKIT_INSPECTOR_HAS_XML)
+    if (target.totalByteSize > kMaxStructuredDomBytes) {
+        target.xmlParsed = false;
+        target.domSkippedLargeFile = true;
+        target.ok = true;
+        return true;
+    }
     if (!EnsureAllTargetBytes(target, virtualReader)) {
         return false;
     }
@@ -473,7 +495,17 @@ InspectNodeSnapshot ComputeXmlNode(
 ) {
 #if defined(GUIKIT_INSPECTOR_HAS_XML)
     if (!target.xmlParsed) {
-        return ComputeTextOrMarkdownNode(target, false);
+        InspectNodeSnapshot snap = ComputeTextOrMarkdownNode(target, false);
+        snap.formatBadge = keel::String::from("XML");
+        snap.text.languageHint = keel::String::from("xml");
+        if (target.domSkippedLargeFile) {
+            PushAttr(
+                snap.attributes,
+                "StructuredDOM",
+                "Skipped (> 32 MiB) — streaming in windowed Text & Hex mode"
+            );
+        }
+        return snap;
     }
 
     InspectNodeSnapshot snap{};

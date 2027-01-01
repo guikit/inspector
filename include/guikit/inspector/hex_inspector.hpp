@@ -48,7 +48,20 @@ public:
     );
 
     void JumpToOffset(keel::u64 byteOffset, keel::u64 totalBytes) noexcept;
+    bool FindPattern(
+        Context& ui,
+        IInspectSource& source,
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 totalBytes,
+        keel::StringRef query,
+        HexSearchMode mode = HexSearchMode::Hex,
+        bool forward = true
+    );
+    void CancelSearch() noexcept;
 
+    [[nodiscard]] bool IsSearching() const noexcept { return m_activeSearch.active; }
+    [[nodiscard]] keel::StringRef SearchStatus() const noexcept { return m_searchStatus.as_ref(); }
     [[nodiscard]] keel::u64 SelectedOffset() const noexcept;
     [[nodiscard]] bool ShowInterpreter() const noexcept { return m_showInterpreter; }
     void SetShowInterpreter(bool show) noexcept { m_showInterpreter = show; }
@@ -82,13 +95,32 @@ private:
         bool& ioPending
     );
 
-    bool RunSearch(
+    bool StartSearch(
+        Context& ui,
         IInspectSource& source,
         keel::StringRef rootUri,
         keel::ArrayRef<InspectStep> path,
         keel::u64 totalBytes,
         bool forward
     );
+
+    void StepSearch(
+        Context& ui,
+        IInspectSource& source,
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path
+    );
+
+    struct ActiveSearchState {
+        bool active = false;
+        bool forward = true;
+        bool wrapped = false;
+        keel::Array<keel::u8> needle{};
+        keel::u64 originOffset = 0u;
+        keel::u64 cursor = 0u;
+        keel::u64 totalBytes = 0u;
+        keel::u64 scannedBytes = 0u;
+    };
 
     DataGrid m_grid{};
     bool m_gridAutoFitPrimed = false;
@@ -102,6 +134,7 @@ private:
     HexSearchMode m_searchMode = HexSearchMode::Hex;
     keel::String m_searchInput{};
     keel::String m_searchStatus{};
+    ActiveSearchState m_activeSearch{};
     keel::i32 m_selectedInterpRow = -1;
 
     keel::String m_targetKey{};

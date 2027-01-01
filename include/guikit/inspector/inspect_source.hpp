@@ -172,6 +172,36 @@ public:
         outError = keel::String::from("Target is read-only");
         return false;
     }
+
+    /// Returns true if `(rootUri, path)` represents an archive, archive folder, or archive file entry
+    /// that can be extracted to the host filesystem.
+    [[nodiscard]] virtual bool CanExtractToDisk(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        bool& outIsDirectory,
+        keel::String& outSuggestedName
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        outIsDirectory = false;
+        outSuggestedName.clear();
+        return false;
+    }
+
+    /// Extracts an archive, virtual archive directory, or single archive file entry to `destDiskPath`
+    /// (`destDiskPath` is a target directory when `outIsDirectory == true`, or a target file path otherwise).
+    virtual bool ExtractToDisk(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef destDiskPath,
+        keel::String& outError
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        keel::discard(destDiskPath);
+        outError = keel::String::from("Extraction is not supported by this source");
+        return false;
+    }
 };
 
 /// Zero-I/O in-memory data source for `guikit_showroom`, unit tests, and embedded synthetic buffers.
@@ -515,6 +545,18 @@ public:
         keel::u32 length,
         InspectByteWindow& outWindow,
         bool& outPending
+    ) override;
+    [[nodiscard]] bool CanExtractToDisk(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        bool& outIsDirectory,
+        keel::String& outSuggestedName
+    ) override;
+    bool ExtractToDisk(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef destDiskPath,
+        keel::String& outError
     ) override;
 
 private:

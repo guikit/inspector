@@ -77,6 +77,7 @@ private:
     InspectTextSession m_ownedSession{};
     TextAreaController m_controller{};
     keel::String m_targetKey{};
+    keel::String m_windowJumpInput{};
     bool m_wordWrap = false;
     bool m_showMinimap = false;
     bool m_showWhitespace = false;

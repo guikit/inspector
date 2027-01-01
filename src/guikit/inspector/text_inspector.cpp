@@ -3,6 +3,7 @@
 #include "guikit/core.hpp"
 #include "keel/format.h"
 #include "keel/fs.h"
+#include "keel/number.h"
 
 namespace guikit::inspector {
 
@@ -36,11 +37,45 @@ keel::StringRef FormatEolLabel(keel::EolKind eol) noexcept {
     return keel::eol_kind_name(eol);
 }
 
+bool ParseWindowJumpSpec(keel::StringRef raw, keel::u64 maxStartOff, keel::u64& outOffset) noexcept {
+    keel::StringRef s = raw.trim();
+    if (s.empty()) {
+        return false;
+    }
+    if (s.back() == '%') {
+        const keel::StringRef numPart = s.substr(0u, s.size() - 1u).trim();
+        auto pctRes = keel::parse_f64(numPart);
+        if (!pctRes) {
+            return false;
+        }
+        keel::f64 pct = pctRes.value();
+        if (pct < 0.0) pct = 0.0;
+        if (pct > 100.0) pct = 100.0;
+        outOffset = keel::as<keel::u64>((pct / 100.0) * keel::as<keel::f64>(maxStartOff) + 0.5);
+        return true;
+    }
+    if (s.size() > 2u && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        auto hexRes = keel::parse_u64(s.substr(2u), 16);
+        if (!hexRes) {
+            return false;
+        }
+        outOffset = hexRes.value() > maxStartOff ? maxStartOff : hexRes.value();
+        return true;
+    }
+    auto decRes = keel::parse_u64(s, 10);
+    if (!decRes) {
+        return false;
+    }
+    outOffset = decRes.value() > maxStartOff ? maxStartOff : decRes.value();
+    return true;
+}
+
 } // namespace
 
 void TextInspector::ResetForTarget() noexcept {
     m_controller.CloseOverlays();
     m_controller.ScrollToTop();
+    m_windowJumpInput.clear();
     m_ownedSession.Reset();
 }
 
@@ -193,12 +228,14 @@ void TextInspector::RenderWithSession(
         keel::discard(winBar);
 
         Tag(ui, "Large File Window (Read-Only)", {.size = UiSize::Sm, .variant = UiVariant::Warning});
-        const keel::u64 curOff = session.WindowOffset();
+        const keel::u64 curOff = session.RequestedWindowOffset();
         const keel::u64 step = InspectTextSession::kDefaultWindowBytes;
         const keel::u64 total = session.TotalBytes();
+        const keel::u64 maxStart = total > step ? (total - step) : 0u;
 
-        if (Button(ui, "Prev 256 KiB", {
+        if (Button(ui, "Prev", {
                 .icon = Icon::ChevronLeft(),
+                .tooltip = "Previous 256 KiB window",
                 .disabled = curOff == 0u,
                 .size = UiSize::Sm,
                 .style = ButtonStyle::Ghost
@@ -207,19 +244,55 @@ void TextInspector::RenderWithSession(
             keel::discard(session.LoadWindow(source, rootUri, path, prevOff, pending));
             m_controller.ScrollToTop();
         }
-        if (Button(ui, "Next 256 KiB", {
+
+        keel::f64 pctVal = maxStart > 0u
+            ? (100.0 * keel::as<keel::f64>(keel::min(maxStart, curOff)) / keel::as<keel::f64>(maxStart))
+            : 0.0;
+        if (Slider(ui, pctVal, 0.0, 100.0, SliderOptions{
+                .valueFormat = "{:.1f}%",
+                .tooltip = "Scrub file offset across large read-only stream",
+                .size = UiSize::Sm,
+                .width = AxisSize::Fixed(180.0f)
+            }).changed) {
+            const keel::u64 targetOff = keel::as<keel::u64>((pctVal / 100.0) * keel::as<keel::f64>(maxStart) + 0.5);
+            keel::discard(session.LoadWindow(source, rootUri, path, targetOff, pending));
+            m_controller.ScrollToTop();
+        }
+
+        if (Button(ui, "Next", {
                 .icon = Icon::ChevronRight(),
-                .disabled = (curOff + step >= total),
+                .tooltip = "Next 256 KiB window",
+                .disabled = (curOff >= maxStart),
                 .size = UiSize::Sm,
                 .style = ButtonStyle::Ghost
             }).clicked) {
-            keel::discard(session.LoadWindow(source, rootUri, path, curOff + step, pending));
+            const keel::u64 nextOff = (curOff + step < maxStart) ? (curOff + step) : maxStart;
+            keel::discard(session.LoadWindow(source, rootUri, path, nextOff, pending));
             m_controller.ScrollToTop();
         }
+
+        const Response jumpResp = InputField(ui, m_windowJumpInput, {
+            .placeholder = "Offset / % (e.g. 50% or 0x100000)",
+            .clearable = true,
+            .size = UiSize::Sm,
+            .width = AxisSize::Fixed(190.0f)
+        });
+        const bool jumpBtn = Button(ui, "Jump", {
+            .size = UiSize::Sm,
+            .style = ButtonStyle::Soft
+        }).clicked;
+        if (jumpResp.submitted || jumpBtn) {
+            keel::u64 targetOff = 0u;
+            if (ParseWindowJumpSpec(m_windowJumpInput.as_ref(), maxStart, targetOff)) {
+                keel::discard(session.LoadWindow(source, rootUri, path, targetOff, pending));
+                m_controller.ScrollToTop();
+            }
+        }
+
         Text(ui, ui.Format(
-            "Bytes {} .. {} of {}",
-            FormatHumanBytes(curOff).as_ref(),
-            FormatHumanBytes(keel::min<keel::u64>(total, curOff + session.Document().ByteLength())).as_ref(),
+            "{} .. {} of {}",
+            FormatHumanBytes(session.WindowOffset()).as_ref(),
+            FormatHumanBytes(keel::min<keel::u64>(total, session.WindowOffset() + session.Document().ByteLength())).as_ref(),
             FormatHumanBytes(total).as_ref()
         ), {.role = TextRole::CodeSmall, .variant = UiVariant::Muted});
     }

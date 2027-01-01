@@ -4,7 +4,9 @@
 #include "keel/bits.h"
 #include "keel/format.h"
 #include "keel/math.h"
+#include "keel/memory.h"
 #include "keel/number.h"
+#include "keel/time.h"
 #include "keel/utf8.h"
 
 namespace guikit::inspector {
@@ -134,8 +136,44 @@ void HexInspector::ResetForTarget() noexcept {
     m_gridAutoFitPrimed = false;
     m_pages.clear();
     m_knownTotalBytes = 0u;
+    m_activeSearch = ActiveSearchState{};
     m_searchStatus.clear();
     m_selectedInterpRow = -1;
+}
+
+void HexInspector::CancelSearch() noexcept {
+    if (m_activeSearch.active) {
+        m_activeSearch.active = false;
+        m_searchStatus = keel::String::from("Search cancelled");
+    }
+}
+
+bool HexInspector::FindPattern(
+    Context& ui,
+    IInspectSource& source,
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::u64 totalBytes,
+    keel::StringRef query,
+    HexSearchMode mode,
+    bool forward
+) {
+    keel::String key = FormatInspectPathKey(rootUri, path);
+    const keel::u64 gen = source.Generation();
+    if (m_targetKey != key) {
+        if (!m_targetKey.empty()) {
+            ResetForTarget();
+        }
+        m_targetKey = keel::move(key);
+        m_syncedGen = gen;
+    } else if (m_syncedGen != gen) {
+        m_pages.clear();
+        m_syncedGen = gen;
+    }
+    m_searchInput = keel::String::from(query);
+    m_searchMode = mode;
+    m_knownTotalBytes = totalBytes;
+    return StartSearch(ui, source, rootUri, path, totalBytes, forward);
 }
 
 keel::u64 HexInspector::SelectedOffset() const noexcept {
@@ -238,13 +276,15 @@ bool HexInspector::ReadBytesAt(
     return outRead > 0u;
 }
 
-bool HexInspector::RunSearch(
+bool HexInspector::StartSearch(
+    Context& ui,
     IInspectSource& source,
     keel::StringRef rootUri,
     keel::ArrayRef<InspectStep> path,
     keel::u64 totalBytes,
     bool forward
 ) {
+    m_activeSearch = ActiveSearchState{};
     m_searchStatus.clear();
     if (totalBytes == 0u) {
         m_searchStatus = keel::String::from("Empty buffer");
@@ -266,67 +306,189 @@ bool HexInspector::RunSearch(
         keel::mem_copy(needle.data(), s.data(), s.size());
     }
     if (needle.size() > totalBytes) {
-        m_searchStatus = keel::String::from("Not found");
+        m_searchStatus = keel::String::from("No match found");
         return false;
     }
 
-    // Bounded 16 MiB scan window around active cursor so UI thread stays instant
-    static constexpr keel::u64 kMaxScanBytes = 16ULL * 1024ULL * 1024ULL;
     const keel::u64 cur = SelectedOffset();
-    const keel::u64 startOff = forward
-        ? (m_grid.HasSelection() && cur + 1u < totalBytes ? cur + 1u : 0u)
-        : (cur > kMaxScanBytes ? (cur - kMaxScanBytes) : 0u);
-    const keel::u64 endOff = forward
-        ? ((startOff + kMaxScanBytes < totalBytes) ? (startOff + kMaxScanBytes) : totalBytes)
-        : cur;
+    m_activeSearch.active = true;
+    m_activeSearch.forward = forward;
+    m_activeSearch.wrapped = false;
+    m_activeSearch.needle = keel::move(needle);
+    m_activeSearch.totalBytes = totalBytes;
+    m_activeSearch.scannedBytes = 0u;
+
+    if (forward) {
+        const keel::u64 startPos = (m_grid.HasSelection() && (cur + 1u) < totalBytes) ? (cur + 1u) : 0u;
+        m_activeSearch.originOffset = startPos;
+        m_activeSearch.cursor = startPos;
+    } else {
+        const keel::u64 endExcl = (m_grid.HasSelection() && cur > 0u)
+            ? keel::min<keel::u64>(totalBytes, cur + m_activeSearch.needle.size() - 1u)
+            : totalBytes;
+        m_activeSearch.originOffset = endExcl;
+        m_activeSearch.cursor = endExcl;
+    }
+
+    StepSearch(ui, source, rootUri, path);
+    return m_activeSearch.active || m_searchStatus.as_ref().starts_with("Match");
+}
+
+void HexInspector::StepSearch(
+    Context& ui,
+    IInspectSource& source,
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path
+) {
+    if (!m_activeSearch.active) {
+        return;
+    }
 
     static constexpr keel::u32 kScanChunk = 65536u;
-    keel::u64 pos = startOff;
-    keel::Optional<keel::u64> lastBackwardHit{};
+    static constexpr keel::u64 kFrameBudgetNs = 2'500'000ULL; // 2.5 ms per UI frame max
 
-    while (pos + needle.size() <= endOff) {
-        const keel::u64 remain = endOff - pos;
-        const keel::u32 ask = keel::as<keel::u32>(
-            remain < (kScanChunk + needle.size()) ? remain : (kScanChunk + needle.size())
-        );
-        InspectByteWindow win{};
-        bool pending = false;
-        if (!source.QueryByteWindow(rootUri, path, pos, ask, win, pending)) {
-            m_searchStatus = keel::String::from(pending ? "Loading bytes..." : "Read error");
-            return false;
-        }
-        if (win.bytes.size() < needle.size()) {
-            break;
-        }
-        const keel::usize limit = win.bytes.size() - needle.size();
-        for (keel::usize i = 0u; i <= limit; ++i) {
-            if (win.bytes[i] == needle[0] &&
-                keel::mem_eq(win.bytes.data() + i, needle.data(), needle.size())) {
-                const keel::u64 hit = win.offset + i;
-                if (forward) {
-                    JumpToOffset(hit, totalBytes);
-                    m_searchStatus = keel::format("Match at 0x{:X}", hit);
-                    return true;
+    const keel::u64 deadlineNs = keel::monotonic_ns() + kFrameBudgetNs;
+    const keel::usize nLen = m_activeSearch.needle.size();
+    const keel::u64 total = m_activeSearch.totalBytes;
+
+    while (m_activeSearch.active) {
+        if (m_activeSearch.forward) {
+            const keel::u64 segEnd = m_activeSearch.wrapped
+                ? keel::min<keel::u64>(total, m_activeSearch.originOffset + nLen - 1u)
+                : total;
+
+            if (m_activeSearch.cursor + nLen > segEnd) {
+                if (!m_activeSearch.wrapped && m_activeSearch.originOffset > 0u) {
+                    m_activeSearch.wrapped = true;
+                    m_activeSearch.cursor = 0u;
+                    continue;
                 }
-                if (hit < cur) {
-                    lastBackwardHit = hit;
-                }
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("No match found");
+                return;
             }
-        }
-        if (win.bytes.size() <= needle.size()) {
-            break;
-        }
-        pos += (win.bytes.size() > kScanChunk ? kScanChunk : (win.bytes.size() - needle.size() + 1u));
-    }
 
-    if (!forward && lastBackwardHit.has_value()) {
-        JumpToOffset(lastBackwardHit.value(), totalBytes);
-        m_searchStatus = keel::format("Match at 0x{:X}", lastBackwardHit.value());
-        return true;
-    }
+            const keel::u64 remain = segEnd - m_activeSearch.cursor;
+            const keel::u32 ask = keel::as<keel::u32>(
+                remain < (kScanChunk + nLen - 1u) ? remain : (kScanChunk + nLen - 1u)
+            );
+            InspectByteWindow win{};
+            bool pending = false;
+            if (!source.QueryByteWindow(rootUri, path, m_activeSearch.cursor, ask, win, pending)) {
+                if (pending) {
+                    const keel::f64 pct = total > 0u
+                        ? (100.0 * keel::as<keel::f64>(keel::min(total, m_activeSearch.scannedBytes)) / keel::as<keel::f64>(total))
+                        : 0.0;
+                    m_searchStatus = keel::format("Scanning {:.0f}%...", pct);
+                    ui.RequestRepaint(1);
+                    return;
+                }
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("Read error during search");
+                return;
+            }
+            if (win.bytes.size() < nLen) {
+                if (!m_activeSearch.wrapped && m_activeSearch.originOffset > 0u) {
+                    m_activeSearch.wrapped = true;
+                    m_activeSearch.cursor = 0u;
+                    continue;
+                }
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("No match found");
+                return;
+            }
 
-    m_searchStatus = keel::String::from("No match found");
-    return false;
+            const keel::usize relHit = keel::mem_find(
+                win.bytes.data(), win.bytes.size(),
+                m_activeSearch.needle.data(), nLen
+            );
+            if (relHit != keel::kInvalidIndex) {
+                const keel::u64 hit = win.offset + relHit;
+                JumpToOffset(hit, total);
+                m_activeSearch.active = false;
+                m_searchStatus = keel::format(
+                    "Match at 0x{:X}{}",
+                    hit,
+                    m_activeSearch.wrapped ? " (wrapped)" : ""
+                );
+                return;
+            }
+
+            const keel::u64 advance = win.bytes.size() - nLen + 1u;
+            m_activeSearch.cursor += advance;
+            m_activeSearch.scannedBytes += advance;
+        } else {
+            const keel::u64 segFloor = m_activeSearch.wrapped
+                ? (m_activeSearch.originOffset > (nLen - 1u) ? (m_activeSearch.originOffset - (nLen - 1u)) : 0u)
+                : 0u;
+
+            if (m_activeSearch.cursor < segFloor + nLen) {
+                if (!m_activeSearch.wrapped && m_activeSearch.originOffset < total) {
+                    m_activeSearch.wrapped = true;
+                    m_activeSearch.cursor = total;
+                    continue;
+                }
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("No match found");
+                return;
+            }
+
+            const keel::u64 availSpan = m_activeSearch.cursor - segFloor;
+            const keel::u32 ask = keel::as<keel::u32>(
+                availSpan < (kScanChunk + nLen - 1u) ? availSpan : (kScanChunk + nLen - 1u)
+            );
+            const keel::u64 chunkStart = m_activeSearch.cursor - ask;
+            InspectByteWindow win{};
+            bool pending = false;
+            if (!source.QueryByteWindow(rootUri, path, chunkStart, ask, win, pending)) {
+                if (pending) {
+                    const keel::f64 pct = total > 0u
+                        ? (100.0 * keel::as<keel::f64>(keel::min(total, m_activeSearch.scannedBytes)) / keel::as<keel::f64>(total))
+                        : 0.0;
+                    m_searchStatus = keel::format("Scanning {:.0f}%...", pct);
+                    ui.RequestRepaint(1);
+                    return;
+                }
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("Read error during search");
+                return;
+            }
+            if (win.bytes.size() < nLen) {
+                m_activeSearch.active = false;
+                m_searchStatus = keel::String::from("No match found");
+                return;
+            }
+
+            const keel::usize relHit = keel::mem_rfind(
+                win.bytes.data(), win.bytes.size(),
+                m_activeSearch.needle.data(), nLen
+            );
+            if (relHit != keel::kInvalidIndex) {
+                const keel::u64 hit = win.offset + relHit;
+                JumpToOffset(hit, total);
+                m_activeSearch.active = false;
+                m_searchStatus = keel::format(
+                    "Match at 0x{:X}{}",
+                    hit,
+                    m_activeSearch.wrapped ? " (wrapped)" : ""
+                );
+                return;
+            }
+
+            const keel::u64 stepBack = win.bytes.size() - nLen + 1u;
+            m_activeSearch.cursor = (chunkStart + (nLen - 1u) > segFloor) ? (chunkStart + nLen - 1u) : segFloor;
+            m_activeSearch.scannedBytes += stepBack;
+        }
+
+        if (keel::monotonic_ns() >= deadlineNs) {
+            const keel::f64 pct = total > 0u
+                ? (100.0 * keel::as<keel::f64>(keel::min(total, m_activeSearch.scannedBytes)) / keel::as<keel::f64>(total))
+                : 0.0;
+            m_searchStatus = keel::format("Scanning {:.0f}%...", pct);
+            ui.RequestRepaint(1);
+            return;
+        }
+    }
 }
 
 void HexInspector::RenderToolbarControls(ToolbarScope& tb, Context& ui) {
@@ -387,6 +549,14 @@ void HexInspector::Render(
     const keel::u64 totalBytes = m_knownTotalBytes > 0u ? m_knownTotalBytes : meta.totalBytes;
     const keel::u64 totalRows = totalBytes > 0u ? ((totalBytes + kBytesPerRow - 1u) / kBytesPerRow) : 0u;
 
+    if (m_activeSearch.active) {
+        if (ui.ConsumeAction(KeyAction::Cancel)) {
+            CancelSearch();
+        } else {
+            StepSearch(ui, source, rootUri, path);
+        }
+    }
+
     if (!ui.WantsTextInput()) {
         if (ui.ConsumeAction(KeyAction::GoToLine)) {
             m_gotoOpen = !m_gotoOpen;
@@ -396,9 +566,9 @@ void HexInspector::Render(
         }
         if (m_searchOpen && !m_searchInput.empty()) {
             if (ui.ConsumeAction(KeyAction::FindNext)) {
-                keel::discard(RunSearch(source, rootUri, path, totalBytes, true));
+                keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
             } else if (ui.ConsumeAction(KeyAction::FindPrev)) {
-                keel::discard(RunSearch(source, rootUri, path, totalBytes, false));
+                keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
             }
         }
     }
@@ -562,21 +732,33 @@ void HexInspector::Render(
             .width = AxisSize::Fixed(260.0f)
         });
         if (sres.submitted) {
-            keel::discard(RunSearch(source, rootUri, path, totalBytes, true));
+            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
         }
         if (Button(ui, "Prev", {
                 .tooltip = ui.FormatTooltip("Previous match", KeyAction::FindPrev),
+                .disabled = m_activeSearch.active,
                 .size = UiSize::Sm,
                 .style = ButtonStyle::Ghost
             }).clicked) {
-            keel::discard(RunSearch(source, rootUri, path, totalBytes, false));
+            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
         }
         if (Button(ui, "Next", {
                 .tooltip = ui.FormatTooltip("Next match", KeyAction::FindNext),
+                .disabled = m_activeSearch.active,
                 .size = UiSize::Sm,
                 .style = ButtonStyle::Soft
             }).clicked) {
-            keel::discard(RunSearch(source, rootUri, path, totalBytes, true));
+            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
+        }
+        if (m_activeSearch.active) {
+            if (Button(ui, "Cancel", {
+                    .tooltip = ui.FormatTooltip("Cancel active scan", KeyAction::Cancel),
+                    .size = UiSize::Sm,
+                    .style = ButtonStyle::Soft,
+                    .variant = UiVariant::Warning
+                }).clicked) {
+                CancelSearch();
+            }
         }
         if (!m_searchStatus.empty()) {
             Text(ui, m_searchStatus.as_ref(), {.role = TextRole::CodeSmall, .variant = UiVariant::Muted});

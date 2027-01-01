@@ -414,6 +414,57 @@ void DataInspector::Render(
     }
 
     auto renderHostAndWindowActions = [&]() {
+        bool extractIsDir = false;
+        keel::String extractSuggested{};
+        if (m_hasSnapshot && m_snapshot.ok &&
+            source.CanExtractToDisk(m_rootUri.as_ref(), m_path.as_ref(), extractIsDir, extractSuggested)) {
+            if (Button(ui, "Extract...", {
+                    .icon = Icon::Download(),
+                    .tooltip = extractIsDir
+                        ? "Extract archive / folder contents to disk"
+                        : "Extract current archive entry to disk",
+                    .size = UiSize::Sm,
+                    .style = ButtonStyle::Soft
+                }).clicked) {
+                keel::String rootCopy = m_rootUri.clone();
+                keel::Array<InspectStep> pathCopy = CloneInspectPath(m_path.as_ref());
+                const keel::StringRef baseDir = keel::path_dirname(m_rootUri.as_ref());
+
+                FileDialogOptions dlg{};
+                dlg.kind = extractIsDir ? FileDialogKind::SelectFolder : FileDialogKind::SaveFile;
+                dlg.title = extractIsDir ? "Select Destination Folder for Extraction" : "Extract Archive Entry As";
+                dlg.defaultPath = baseDir;
+                if (!extractIsDir) {
+                    dlg.defaultName = extractSuggested.as_ref();
+                }
+                Context* uiPtr = &ui;
+                IInspectSource* srcPtr = &source;
+                ShowFileDialogAsync(ui, dlg, [uiPtr, srcPtr, rootCopy = keel::move(rootCopy), pathCopy = keel::move(pathCopy)](
+                    FileDialogResult res
+                ) {
+                    if (!res.accepted || res.paths.empty()) {
+                        return;
+                    }
+                    keel::String err{};
+                    if (srcPtr->ExtractToDisk(rootCopy.as_ref(), pathCopy.as_ref(), res.paths[0].as_ref(), err)) {
+                        keel::discard(ShowToast(*uiPtr, {
+                            .title = "Extracted to Disk",
+                            .message = uiPtr->AllocString(res.paths[0].as_ref()),
+                            .variant = UiVariant::Success,
+                            .duration = 3.0f
+                        }));
+                    } else {
+                        keel::discard(ShowToast(*uiPtr, {
+                            .title = "Extraction Failed",
+                            .message = uiPtr->AllocString(err.empty() ? keel::StringRef("Unable to extract target") : err.as_ref()),
+                            .variant = UiVariant::Danger,
+                            .duration = 4.0f
+                        }));
+                    }
+                });
+            }
+        }
+
         for (keel::usize i = 0u; i < opts.hostActions.size(); ++i) {
             const auto& act = opts.hostActions[i];
             if (Button(ui, act.label.as_ref(), {

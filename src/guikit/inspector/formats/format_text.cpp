@@ -1,5 +1,6 @@
 #include "guikit/inspector/formats/format_common.hpp"
 
+#include "keel/bits.h"
 #include "keel/format.h"
 
 namespace guikit::inspector::detail {
@@ -17,6 +18,88 @@ keel::u64 CountUtf8Lines(keel::StringRef s) noexcept {
         }
     }
     return count;
+}
+
+/// Aligns `[buf, buf + len)` for a mid-file window starting at `rawOffset` (`atEof` indicates end of file)
+/// so multi-byte UTF-8 sequences and UTF-16 code units / surrogate pairs are NEVER split across window edges.
+keel::ByteRef AlignWindowEncodingSlice(
+    keel::ByteRef raw,
+    keel::u64 rawOffset,
+    bool atEof,
+    keel::TextEncoding enc,
+    keel::u64& outAlignedOffset
+) noexcept {
+    outAlignedOffset = rawOffset;
+    if (raw.empty()) {
+        return raw;
+    }
+
+    keel::usize head = 0u;
+    keel::usize tail = raw.size();
+
+    if (enc == keel::TextEncoding::Utf16Le || enc == keel::TextEncoding::Utf16Be) {
+        const auto readUnit = [enc](const keel::u8* p) noexcept -> keel::u16 {
+            return (enc == keel::TextEncoding::Utf16Be) ? keel::read_be16(p) : keel::read_le16(p);
+        };
+        if (rawOffset > 0u && (rawOffset & 1u) != 0u && head < tail) {
+            ++head;
+            ++outAlignedOffset;
+        }
+        if (((tail - head) & 1u) != 0u && tail > head) {
+            --tail;
+        }
+        // Skip orphan UTF-16 trailing (low) surrogate `0xDC00..0xDFFF` at window head
+        if (rawOffset > 0u && (tail - head) >= 2u) {
+            const keel::u16 firstCu = readUnit(raw.data() + head);
+            if (firstCu >= 0xDC00u && firstCu <= 0xDFFFu) {
+                head += 2u;
+                outAlignedOffset += 2u;
+            }
+        }
+        // Trim orphan UTF-16 leading (high) surrogate `0xD800..0xDBFF` at window tail
+        if (!atEof && (tail - head) >= 2u) {
+            const keel::u16 lastCu = readUnit(raw.data() + tail - 2u);
+            if (lastCu >= 0xD800u && lastCu <= 0xDBFFu) {
+                tail -= 2u;
+            }
+        }
+        return raw.slice(head, tail - head);
+    }
+
+    if (enc == keel::TextEncoding::Utf8) {
+        // Skip leading UTF-8 continuation bytes (`10xxxxxx`) when landing inside a multi-byte sequence
+        if (rawOffset > 0u) {
+            keel::usize skipped = 0u;
+            while (head < tail && skipped < 3u && (raw[head] & 0xC0u) == 0x80u) {
+                ++head;
+                ++skipped;
+                ++outAlignedOffset;
+            }
+        }
+        // Trim incomplete multi-byte UTF-8 sequence at window tail
+        if (!atEof && tail > head) {
+            keel::usize lookback = 0u;
+            while (lookback < 3u && (tail - 1u - lookback) > head &&
+                   (raw[tail - 1u - lookback] & 0xC0u) == 0x80u) {
+                ++lookback;
+            }
+            const keel::usize leadPos = tail - 1u - lookback;
+            if (leadPos >= head) {
+                const keel::u8 lead = raw[leadPos];
+                keel::usize expectedLen = 1u;
+                if ((lead & 0x80u) == 0x00u) expectedLen = 1u;
+                else if ((lead & 0xE0u) == 0xC0u) expectedLen = 2u;
+                else if ((lead & 0xF0u) == 0xE0u) expectedLen = 3u;
+                else if ((lead & 0xF8u) == 0xF0u) expectedLen = 4u;
+                const keel::usize haveLen = tail - leadPos;
+                if (haveLen < expectedLen && leadPos > head) {
+                    tail = leadPos;
+                }
+            }
+        }
+    }
+
+    return raw.slice(head, tail - head);
 }
 
 } // namespace
@@ -139,15 +222,24 @@ bool QueryTargetTextData(
     if (windowed) {
         InspectByteWindow win{};
         const keel::u32 ask = maxBytes > 0u ? maxBytes : (256u * 1024u);
-        if (!QueryTargetByteWindow(target, virtualReader, windowOffset, ask, win)) {
+        const keel::u64 clampedReq = (target.totalByteSize > 0u && windowOffset >= target.totalByteSize)
+            ? (target.totalByteSize > ask ? (target.totalByteSize - ask) : 0u)
+            : windowOffset;
+        if (!QueryTargetByteWindow(target, virtualReader, clampedReq, ask, win)) {
             return false;
         }
         const keel::TextEncoding enc = (target.textEnc.encoding == keel::TextEncoding::Binary)
             ? keel::TextEncoding::Latin1
             : target.textEnc.encoding;
-        auto dec = keel::decode_text_to_utf8(win.bytes.as_ref(), enc, true);
+        const bool atEof = (win.offset + win.bytes.size()) >= win.totalBytes;
+        keel::u64 alignedOffset = win.offset;
+        const keel::ByteRef alignedSlice = AlignWindowEncodingSlice(
+            win.bytes.as_ref(), win.offset, atEof, enc, alignedOffset
+        );
+
+        auto dec = keel::decode_text_to_utf8(alignedSlice, enc, alignedOffset == 0u);
         if (!dec) {
-            dec = keel::decode_text_to_utf8(win.bytes.as_ref(), keel::TextEncoding::Latin1, true);
+            dec = keel::decode_text_to_utf8(alignedSlice, keel::TextEncoding::Latin1, false);
             if (!dec) return false;
         }
         outPayload.utf8Text = keel::move(dec.value());
@@ -156,7 +248,7 @@ bool QueryTargetTextData(
         outPayload.hasBom = target.textEnc.bom_bytes > 0u;
         outPayload.writable = false;
         outPayload.isWindowed = true;
-        outPayload.windowOffset = windowOffset;
+        outPayload.windowOffset = alignedOffset;
         outPayload.totalBytes = win.totalBytes;
         return true;
     }

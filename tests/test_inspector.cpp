@@ -501,8 +501,319 @@ void TestFileFormatsFigJsonXmlTextAndRecursiveArchives() {
         KEEL_CHECK(csvInTarInZip.tensor.dims[0] == 2u);
         KEEL_CHECK(csvInTarInZip.tensor.tableColumns.size() == 2u);
         KEEL_CHECK(csvInTarInZip.tensor.tableColumns[1].name == "RmsV");
+
+        // Archive `CanExtractToDisk` & `ExtractToDisk` (single entry, double-nested entry, and full archive root)
+        bool extractIsDir = false;
+        keel::String extractSuggested{};
+        KEEL_CHECK(fileSrc.CanExtractToDisk(zipPath.as_ref(), {}, extractIsDir, extractSuggested));
+        KEEL_CHECK(extractIsDir);
+        KEEL_CHECK(fileSrc.CanExtractToDisk(
+            zipPath.as_ref(), keel::ArrayRef<InspectStep>(mdSteps, 2u), extractIsDir, extractSuggested
+        ));
+        KEEL_CHECK(!extractIsDir);
+        KEEL_CHECK(extractSuggested == "README.md");
+        KEEL_CHECK(fileSrc.CanExtractToDisk(
+            zipPath.as_ref(), keel::ArrayRef<InspectStep>(deepSteps, 4u), extractIsDir, extractSuggested
+        ));
+        KEEL_CHECK(!extractIsDir);
+        KEEL_CHECK(extractSuggested == "sensors.csv");
+        KEEL_CHECK(!fileSrc.CanExtractToDisk(txtPath.as_ref(), {}, extractIsDir, extractSuggested));
+
+        keel::String extractErr{};
+        const keel::String extractedMdPath = keel::format("{}/extracted_readme.md", baseDir.as_ref());
+        KEEL_REQUIRE(fileSrc.ExtractToDisk(
+            zipPath.as_ref(),
+            keel::ArrayRef<InspectStep>(mdSteps, 2u),
+            extractedMdPath.as_ref(),
+            extractErr
+        ));
+        auto extractedMdRes = keel::fs_read_text(extractedMdPath.as_ref());
+        KEEL_REQUIRE(extractedMdRes.is_ok());
+        KEEL_CHECK(extractedMdRes.value() == "# Experiment Bundle\n\nArchived report.\n");
+
+        const keel::String extractedDeepCsvPath = keel::format("{}/extracted_sensors.csv", baseDir.as_ref());
+        KEEL_REQUIRE(fileSrc.ExtractToDisk(
+            zipPath.as_ref(),
+            keel::ArrayRef<InspectStep>(deepSteps, 4u),
+            extractedDeepCsvPath.as_ref(),
+            extractErr
+        ));
+        auto extractedCsvRes = keel::fs_read_text(extractedDeepCsvPath.as_ref());
+        KEEL_REQUIRE(extractedCsvRes.is_ok());
+        KEEL_CHECK(extractedCsvRes.value() == "Channel,RmsV\nCh1,0.707\nCh2,1.414\n");
+
+        const keel::String extractedTreeDir = keel::format("{}/extracted_bundle", baseDir.as_ref());
+        KEEL_REQUIRE(keel::fs_create_dirs(extractedTreeDir.as_ref()).is_ok());
+        KEEL_REQUIRE(fileSrc.ExtractToDisk(zipPath.as_ref(), {}, extractedTreeDir.as_ref(), extractErr));
+        const keel::String extractedTreeMd = keel::format("{}/docs/README.md", extractedTreeDir.as_ref());
+        KEEL_CHECK(keel::fs_exists(extractedTreeMd.as_ref()));
+
+        // Async non-blocking `QueryFigureDocument`, `QueryTextData`, `QueryByteWindow`, and negative-cache check
+        FileInspectSource asyncArchiveSrc(true);
+        InspectTextPayload asyncMdPayload{};
+        bool asyncArchPending = false;
+        for (keel::u32 spin = 0u; spin < 200u; ++spin) {
+            keel::discard(asyncArchiveSrc.Pump());
+            if (asyncArchiveSrc.QueryTextData(
+                    zipPath.as_ref(),
+                    keel::ArrayRef<InspectStep>(mdSteps, 2u),
+                    0u,
+                    4096u,
+                    asyncMdPayload,
+                    asyncArchPending
+                )) {
+                break;
+            }
+            keel::sleep_ms(5u);
+        }
+        KEEL_CHECK(asyncMdPayload.utf8Text == "# Experiment Bundle\n\nArchived report.\n");
+
+        InspectByteWindow asyncByteWin{};
+        for (keel::u32 spin = 0u; spin < 200u; ++spin) {
+            keel::discard(asyncArchiveSrc.Pump());
+            if (asyncArchiveSrc.QueryByteWindow(
+                    zipPath.as_ref(),
+                    keel::ArrayRef<InspectStep>(mdSteps, 2u),
+                    0u,
+                    16u,
+                    asyncByteWin,
+                    asyncArchPending
+                )) {
+                break;
+            }
+            keel::sleep_ms(5u);
+        }
+        KEEL_CHECK(asyncByteWin.bytes.size() == 16u);
+
+#if defined(TEST_INSPECTOR_HAS_FIGFILE)
+        keel::Array<guikit::plot::FigureDocument> asyncFigs{};
+        for (keel::u32 spin = 0u; spin < 200u; ++spin) {
+            keel::discard(asyncArchiveSrc.Pump());
+            if (asyncArchiveSrc.QueryFigureDocument(
+                    zipPath.as_ref(),
+                    keel::ArrayRef<InspectStep>(figSteps, 2u),
+                    asyncFigs,
+                    asyncArchPending
+                )) {
+                break;
+            }
+            keel::sleep_ms(5u);
+        }
+        KEEL_CHECK(asyncFigs.size() == 1u);
+#endif
+
+        // Negative cache check: missing path finishes once and stops reporting `pending = true`
+        const keel::String missingPath = keel::format("{}/does_not_exist_999.bin", baseDir.as_ref());
+        InspectByteWindow negWin{};
+        bool negPending = true;
+        for (keel::u32 spin = 0u; spin < 200u && negPending; ++spin) {
+            keel::discard(asyncArchiveSrc.Pump());
+            const bool ok = asyncArchiveSrc.QueryByteWindow(missingPath.as_ref(), {}, 0u, 64u, negWin, negPending);
+            KEEL_CHECK(!ok);
+            if (!negPending) {
+                break;
+            }
+            keel::sleep_ms(5u);
+        }
+        KEEL_CHECK(!negPending);
     }
 #endif
+
+    // 5b. Codepoint-safe UTF-8 & UTF-16LE window seam alignment (0 U+FFFD replacement characters)
+    {
+        const keel::String utf8SeamPath = keel::format("{}/seam_utf8.txt", baseDir.as_ref());
+        keel::String repeatedCyrillic{};
+        for (keel::u32 i = 0u; i < 64u; ++i) {
+            repeatedCyrillic.append("ПриветМир🔥");
+        }
+        KEEL_REQUIRE(keel::fs_write_text(utf8SeamPath.as_ref(), repeatedCyrillic.as_ref()).is_ok());
+
+        for (keel::u64 seamOff = 1u; seamOff <= 7u; ++seamOff) {
+            InspectTextPayload winPayload{};
+            bool seamPending = false;
+            KEEL_REQUIRE(fileSrc.QueryTextData(utf8SeamPath.as_ref(), {}, seamOff, 49u, winPayload, seamPending));
+            KEEL_CHECK(!winPayload.utf8Text.empty());
+            // Ensure zero UTF-8 replacement characters (`\xEF\xBF\xBD`) at arbitrarily misaligned byte offsets!
+            KEEL_CHECK(winPayload.utf8Text.as_ref().find("\xEF\xBF\xBD") == keel::kInvalidIndex);
+        }
+
+        const keel::String utf16SeamPath = keel::format("{}/seam_utf16le.txt", baseDir.as_ref());
+        auto utf16Bytes = keel::encode_utf8_to_bytes(
+            repeatedCyrillic.as_ref(),
+            keel::TextEncoding::Utf16Le,
+            keel::EolKind::Lf
+        );
+        KEEL_REQUIRE(utf16Bytes.is_ok());
+        KEEL_REQUIRE(keel::fs_write_file(utf16SeamPath.as_ref(), utf16Bytes.value().as_ref()).is_ok());
+
+        for (keel::u64 seamOff = 1u; seamOff <= 9u; ++seamOff) {
+            InspectTextPayload win16{};
+            bool seamPending = false;
+            KEEL_REQUIRE(fileSrc.QueryTextData(utf16SeamPath.as_ref(), {}, seamOff, 62u, win16, seamPending));
+            KEEL_CHECK(win16.encoding == keel::TextEncoding::Utf16Le);
+            KEEL_CHECK(!win16.utf8Text.empty());
+            KEEL_CHECK(win16.utf8Text.as_ref().find("\xEF\xBF\xBD") == keel::kInvalidIndex);
+        }
+    }
+
+    // 5c. Full-file non-blocking HexInspector search beyond 16 MiB + wrap-around + backward search
+    {
+        constexpr keel::u64 kTotalSize = 20ull * 1024ull * 1024ull; // 20 MiB (> old 16 MiB cap)
+        constexpr keel::u64 kMarkerA = 512ull;
+        constexpr keel::u64 kMarkerB = 18ull * 1024ull * 1024ull + 123ull; // 18 MiB + 123 B
+
+        class Sparse20MiBSource final : public IInspectSource {
+        public:
+            keel::u64 Generation() const noexcept override { return 1u; }
+
+            bool QueryNode(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                InspectNodeSnapshot& out,
+                bool& outPending
+            ) override {
+                outPending = false;
+                out = InspectNodeSnapshot{};
+                out.ok = true;
+                out.kind = InspectNodeKind::Binary;
+                out.viewMask = InspectViewMask::Hex;
+                out.binary.totalBytes = 20ull * 1024ull * 1024ull;
+                return true;
+            }
+
+            bool QueryTensorTile(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                const InspectSliceSpec& /*slice*/,
+                keel::u64 /*startRow*/,
+                keel::u64 /*startCol*/,
+                keel::u32 /*rowCount*/,
+                keel::u32 /*colCount*/,
+                InspectTensorTile& /*outTile*/,
+                bool& outPending
+            ) override {
+                outPending = false;
+                return false;
+            }
+
+            bool QueryTensorStats(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                const InspectSliceSpec& /*slice*/,
+                InspectTensorStats& /*outStats*/,
+                bool& outPending
+            ) override {
+                outPending = false;
+                return false;
+            }
+
+            bool QuerySignalWindow(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                keel::u64 /*startFrame*/,
+                keel::u32 /*frameCount*/,
+                InspectSignalWindow& /*outWindow*/,
+                bool& outPending
+            ) override {
+                outPending = false;
+                return false;
+            }
+
+            bool QueryImagePlane(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                keel::u32 /*pageIndex*/,
+                InspectImagePlane& /*outPlane*/,
+                bool& outPending
+            ) override {
+                outPending = false;
+                return false;
+            }
+
+            bool QueryByteWindow(
+                keel::StringRef /*rootUri*/,
+                keel::ArrayRef<InspectStep> /*path*/,
+                keel::u64 byteOffset,
+                keel::u32 byteLength,
+                InspectByteWindow& out,
+                bool& outPending
+            ) override {
+                constexpr keel::u64 total = 20ull * 1024ull * 1024ull;
+                constexpr keel::u64 markerA = 512ull;
+                constexpr keel::u64 markerB = 18ull * 1024ull * 1024ull + 123ull;
+                outPending = false;
+                out = InspectByteWindow{};
+                out.totalBytes = total;
+                if (byteOffset >= total) {
+                    out.offset = total;
+                    return true;
+                }
+                const keel::u64 avail = total - byteOffset;
+                const keel::usize n = keel::as<keel::usize>(avail < byteLength ? avail : byteLength);
+                out.offset = byteOffset;
+                out.bytes.assign(n, 0x00u);
+
+                const keel::u8 sig[6] = {'K', 'E', 'E', 'L', '4', '2'};
+                auto stamp = [&](keel::u64 pos) {
+                    for (keel::usize i = 0u; i < 6u; ++i) {
+                        const keel::u64 p = pos + i;
+                        if (p >= byteOffset && p < byteOffset + n) {
+                            out.bytes[keel::as<keel::usize>(p - byteOffset)] = sig[i];
+                        }
+                    }
+                };
+                stamp(markerA);
+                stamp(markerB);
+                return true;
+            }
+        };
+
+        Sparse20MiBSource bigSrc{};
+        InspectBinaryMeta bigMeta{};
+        bigMeta.totalBytes = kTotalSize;
+        NullCanvas nullCanvas{};
+        Context ui{};
+        ui.BindCanvas(&nullCanvas);
+        HexInspector hex{};
+        hex.JumpToOffset(1024u, kTotalSize);
+
+        // Forward search from offset 1024 must scan past 16 MiB and hit `kMarkerB` at 18 MiB + 123!
+        KEEL_REQUIRE(hex.FindPattern(
+            ui, bigSrc, "mem://sparse20m", {}, kTotalSize, "KEEL42", HexSearchMode::Ascii, true
+        ));
+        for (keel::u32 frame = 0u; frame < 64u && hex.IsSearching(); ++frame) {
+            ui.BeginFrame(Vec2{1280.0f, 720.0f}, 1.0f);
+            hex.Render(ui, bigSrc, "mem://sparse20m", {}, bigMeta, false);
+            ui.EndFrame(nullCanvas);
+        }
+        KEEL_CHECK(!hex.IsSearching());
+        KEEL_CHECK(hex.SelectedOffset() == kMarkerB);
+
+        // Next forward search from `kMarkerB` must wrap around to `kMarkerA` (512)!
+        KEEL_REQUIRE(hex.FindPattern(
+            ui, bigSrc, "mem://sparse20m", {}, kTotalSize, "KEEL42", HexSearchMode::Ascii, true
+        ));
+        for (keel::u32 frame = 0u; frame < 64u && hex.IsSearching(); ++frame) {
+            ui.BeginFrame(Vec2{1280.0f, 720.0f}, 1.0f);
+            hex.Render(ui, bigSrc, "mem://sparse20m", {}, bigMeta, false);
+            ui.EndFrame(nullCanvas);
+        }
+        KEEL_CHECK(!hex.IsSearching());
+        KEEL_CHECK(hex.SelectedOffset() == kMarkerA);
+
+        // Backward search from `kMarkerA` must wrap around backwards to `kMarkerB`!
+        KEEL_REQUIRE(hex.FindPattern(
+            ui, bigSrc, "mem://sparse20m", {}, kTotalSize, "4B 45 45 4C 34 32", HexSearchMode::Hex, false
+        ));
+        for (keel::u32 frame = 0u; frame < 64u && hex.IsSearching(); ++frame) {
+            ui.BeginFrame(Vec2{1280.0f, 720.0f}, 1.0f);
+            hex.Render(ui, bigSrc, "mem://sparse20m", {}, bigMeta, false);
+            ui.EndFrame(nullCanvas);
+        }
+        KEEL_CHECK(!hex.IsSearching());
+        KEEL_CHECK(hex.SelectedOffset() == kMarkerB);
+        ui.ClearCanvas();
+    }
 
 #if defined(TEST_INSPECTOR_HAS_MATFILE) && defined(TEST_INSPECTOR_HAS_HDF5) && defined(TEST_INSPECTOR_HAS_DICOM) && defined(TEST_INSPECTOR_HAS_IMAGEFILE) && defined(TEST_INSPECTOR_HAS_AUDIOFILE)
     // 6. MAT + HDF5 + DICOM + PNG + WAV + Async worker + WakeCallback verification

@@ -85,6 +85,9 @@ public:
     void SetEol(keel::EolKind eol) noexcept { m_eol = eol; }
 
     [[nodiscard]] keel::u64 WindowOffset() const noexcept { return m_windowOffset; }
+    [[nodiscard]] keel::u64 RequestedWindowOffset() const noexcept {
+        return m_hasPendingWindowRequest ? m_requestedWindowOffset : m_windowOffset;
+    }
     [[nodiscard]] keel::u64 TotalBytes() const noexcept {
         return m_isWindowed ? m_totalBytes : keel::as<keel::u64>(m_document.ByteLength());
     }
@@ -110,7 +113,9 @@ private:
     bool m_isWindowed = false;
     bool m_loaded = false;
     bool m_editingUnlocked = false;
+    bool m_hasPendingWindowRequest = false;
     keel::u64 m_windowOffset = 0u;
+    keel::u64 m_requestedWindowOffset = 0u;
     keel::u64 m_totalBytes = 0u;
     keel::String m_saveError{};
 
