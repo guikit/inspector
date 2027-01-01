@@ -418,6 +418,54 @@ void TestFileFormatsFigJsonXmlTextAndRecursiveArchives() {
         inspector.OpenTarget(figPath.as_ref());
         PumpHeadlessFrames(ui, fileSrc, inspector, 2u);
     }
+
+    // 4b. MATLAB .fig with custom discrete 5-color LUT + per-axes LUT override + scalar `imagesc` (`ImageIndexed`)
+    const keel::String customLutFigPath = keel::format("{}/custom_lut_imagesc.fig", baseDir.as_ref());
+    {
+        keel::figfile::FigDocument fdoc{};
+        keel::figfile::FigFigure ff{};
+        ff.name = keel::String::from("Seismic Imagesc");
+        // 5-stop custom seismic LUT (blue -> cyan -> white -> orange -> red)
+        const keel::f64 custom5[15] = {
+            0.0, 0.0, 0.75,
+            0.2, 0.6, 1.0,
+            1.0, 1.0, 1.0,
+            1.0, 0.5, 0.1,
+            0.75, 0.0, 0.0
+        };
+        for (keel::usize ci = 0u; ci < 15u; ++ci) {
+            ff.colormap_rgb.push_back(custom5[ci]);
+        }
+        ff.colormap_name = keel::String::from(keel::figfile::infer_colormap_name(ff.colormap_rgb.as_ref()));
+
+        keel::figfile::FigAxes fax{};
+        fax.title = keel::String::from("Field Map");
+        fax.colorbar_visible = true;
+        keel::figfile::FigSeries img{};
+        img.kind = keel::figfile::FigSeriesKind::Image;
+        img.grid_rows = 2u;
+        img.grid_cols = 3u;
+        const keel::f64 cmData[6] = {-2.0, -1.0, 0.0, 0.5, 1.0, 2.0};
+        for (keel::usize ci = 0u; ci < 6u; ++ci) {
+            img.cdata.push_back(cmData[ci]);
+        }
+        fax.series.push_back(keel::move(img));
+        ff.axes.push_back(keel::move(fax));
+        fdoc.figures.push_back(keel::move(ff));
+        KEEL_REQUIRE(keel::figfile::write_fig_file(customLutFigPath.as_ref(), fdoc).is_ok());
+
+        keel::Array<guikit::plot::FigureDocument> lutFigs{};
+        bool pending = false;
+        KEEL_REQUIRE(fileSrc.QueryFigureDocument(customLutFigPath.as_ref(), {}, lutFigs, pending));
+        KEEL_REQUIRE(lutFigs.size() == 1u && lutFigs[0].axes.size() == 1u);
+        const auto& plotAx = lutFigs[0].axes[0];
+        KEEL_CHECK(plotAx.colormapName == "custom");
+        KEEL_CHECK(plotAx.customColormapLut.size() == 5u);
+        KEEL_CHECK(plotAx.customColormapLut[0].b > 180u && plotAx.customColormapLut[0].r == 0u);
+        KEEL_CHECK(plotAx.customColormapLut[4].r > 180u && plotAx.customColormapLut[4].b == 0u);
+        KEEL_REQUIRE(plotAx.series.size() == 1u);
+        KEEL_CHECK(plotAx.series[0].kind == guikit::plot::ChartKind::ImageIndexed);
+    }
 #endif
 
 #if defined(TEST_INSPECTOR_HAS_ARCHIVE)

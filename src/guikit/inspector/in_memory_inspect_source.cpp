@@ -275,6 +275,7 @@ guikit::plot::AxesDocument CloneAxesDoc(const guikit::plot::AxesDocument& src) {
     dst.yLabel2 = src.yLabel2.clone();
     dst.zLabel = src.zLabel.clone();
     dst.colormapName = src.colormapName.clone();
+    dst.customColormapLut = src.customColormapLut.clone();
     dst.colorbarLocation = src.colorbarLocation.clone();
     dst.colorbarLabel = src.colorbarLabel.clone();
     dst.legendLocation = src.legendLocation.clone();

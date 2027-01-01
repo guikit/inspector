@@ -169,20 +169,20 @@ void PopulatePlotSeries(guikit::plot::AxesDocument& dstAx, const keel::figfile::
         }
 
         case FK::Image:
-            if (fs.image_rows > 0u && fs.image_cols > 0u && !fs.image_rgb.empty()) {
-                added = &dstAx.AddImageRgb(
-                    fs.image_rgb.as_ref(),
-                    keel::as<keel::u32>(fs.image_rows),
-                    keel::as<keel::u32>(fs.image_cols),
-                    fs.x.as_ref(),
-                    fs.y.as_ref()
-                );
-            } else if (fs.grid_rows > 0u && fs.grid_cols > 0u && !fs.cdata.empty()) {
+            if (fs.grid_rows > 0u && fs.grid_cols > 0u && !fs.cdata.empty()) {
                 keel::Array<keel::f64> cRm = ColMajorToRowMajor(fs.cdata.as_ref(), fs.grid_rows, fs.grid_cols);
                 added = &dstAx.AddImageIndexed(
                     cRm.as_ref(),
                     keel::as<keel::u32>(fs.grid_rows),
                     keel::as<keel::u32>(fs.grid_cols),
+                    fs.x.as_ref(),
+                    fs.y.as_ref()
+                );
+            } else if (fs.image_rows > 0u && fs.image_cols > 0u && !fs.image_rgb.empty()) {
+                added = &dstAx.AddImageRgb(
+                    fs.image_rgb.as_ref(),
+                    keel::as<keel::u32>(fs.image_rows),
+                    keel::as<keel::u32>(fs.image_cols),
                     fs.x.as_ref(),
                     fs.y.as_ref()
                 );
@@ -288,10 +288,25 @@ guikit::plot::FigureDocument ConvertFigToPlotDoc(const keel::figfile::FigFigure&
         ax.yLabel = fa.ylabel.clone();
         ax.yLabel2 = fa.y2label.clone();
         ax.zLabel = fa.zlabel.clone();
-        if (!fa.colormap_name.empty()) {
-            ax.colormapName = fa.colormap_name.clone();
-        } else if (!ff.colormap_name.empty()) {
-            ax.colormapName = ff.colormap_name.clone();
+        const auto& cmapRgb = !fa.colormap_rgb.empty() ? fa.colormap_rgb : ff.colormap_rgb;
+        const keel::StringRef inferredName = !fa.colormap_name.empty()
+            ? fa.colormap_name.as_ref()
+            : ff.colormap_name.as_ref();
+        if (cmapRgb.size() >= 6u && (cmapRgb.size() % 3u) == 0u) {
+            const keel::usize nColors = cmapRgb.size() / 3u;
+            keel::Array<guikit::Color> lut{};
+            lut.reserve(nColors);
+            for (keel::usize ci = 0u; ci < nColors; ++ci) {
+                const keel::figfile::FigColor fc{
+                    cmapRgb[ci * 3u],
+                    cmapRgb[ci * 3u + 1u],
+                    cmapRgb[ci * 3u + 2u]
+                };
+                lut.push_back(ToPlotColor(fc));
+            }
+            ax.SetColormapLut(lut.as_ref(), inferredName);
+        } else if (!inferredName.empty()) {
+            ax.SetColormap(inferredName);
         }
         if (fa.has_y_left_color) {
             ax.hasYLeftColor = true;
