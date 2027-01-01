@@ -418,13 +418,14 @@ void DataInspector::Render(
         keel::String extractSuggested{};
         if (m_hasSnapshot && m_snapshot.ok &&
             source.CanExtractToDisk(m_rootUri.as_ref(), m_path.as_ref(), extractIsDir, extractSuggested)) {
-            if (Button(ui, "Extract...", {
+            if (Button(ui, "", {
                     .icon = Icon::Download(),
+                    .square = true,
                     .tooltip = extractIsDir
-                        ? "Extract archive / folder contents to disk"
-                        : "Extract current archive entry to disk",
+                        ? "Extract archive / folder contents to disk..."
+                        : "Extract current archive entry to disk...",
                     .size = UiSize::Sm,
-                    .style = ButtonStyle::Soft
+                    .style = ButtonStyle::Ghost
                 }).clicked) {
                 keel::String rootCopy = m_rootUri.clone();
                 keel::Array<InspectStep> pathCopy = CloneInspectPath(m_path.as_ref());
@@ -501,6 +502,7 @@ void DataInspector::Render(
         if (opts.showFullscreenButton) {
             if (Button(ui, "", {
                     .icon = opts.isFullscreen ? Icon::Collapse() : Icon::Expand(),
+                    .square = true,
                     .tooltip = opts.isFullscreen ? "Restore modal size" : "Maximize to full window",
                     .size = UiSize::Sm,
                     .style = ButtonStyle::Ghost
@@ -511,6 +513,7 @@ void DataInspector::Render(
         if (opts.showCloseButton) {
             if (Button(ui, "", {
                     .icon = Icon::Close(),
+                    .square = true,
                     .tooltip = ui.FormatTooltip("Close Inspector", KeyAction::Cancel),
                     .size = UiSize::Sm,
                     .style = ButtonStyle::Ghost
@@ -522,42 +525,7 @@ void DataInspector::Render(
         }
     };
 
-    // 1. Optional Top Title & Window Bar
-    if (opts.showTitleBar) {
-        auto hdr = Row(ui, {
-            .gap = 8.0f,
-            .padding = Padding::Symmetric(10.0f, 6.0f),
-            .align = Alignment::Center,
-            .width = SizeMode::Stretch,
-            .height = SizeMode::Fit
-        });
-        keel::discard(hdr);
-
-        if (!m_snapshot.formatBadge.empty()) {
-            Tag(ui, m_snapshot.formatBadge.as_ref(), {
-                .size = UiSize::Sm,
-                .variant = UiVariant::Primary
-            });
-        }
-        const keel::StringRef rootBase = keel::path_basename(m_rootUri.as_ref());
-        guikit::Text(ui, !m_snapshot.title.empty() ? m_snapshot.title.as_ref() : rootBase, {
-            .role = TextRole::TitleSmall
-        });
-        if (IsDirty()) {
-            Tag(ui, "Unsaved", {.size = UiSize::Sm, .variant = UiVariant::Warning});
-        }
-        if (!m_snapshot.subtitle.empty()) {
-            guikit::Text(ui, m_snapshot.subtitle.as_ref(), {
-                .role = TextRole::LabelSmall,
-                .variant = UiVariant::Muted
-            });
-        }
-
-        Spacer(ui);
-        renderHostAndWindowActions();
-    }
-
-    // 2. Navigation Bar (`Back / Forward / Up` + `AddressBar` breadcrumbs + `View As` switcher)
+    // 1. Unified Navigation, AddressBar Breadcrumbs, View-As Combobox & Actions Bar
     keel::Optional<keel::usize> pendingTrimDepth{};
     {
         auto navRow = Row(ui, {
@@ -605,7 +573,8 @@ void DataInspector::Render(
         const keel::StringRef rootBase = keel::path_basename(m_rootUri.as_ref());
         segments.push_back(AddressBarSegment{
             .text = rootBase.empty() ? m_rootUri.as_ref() : rootBase,
-            .icon = Icon::Folder()
+            .icon = Icon::Folder(),
+            .tooltip = m_rootUri.as_ref()
         });
         for (keel::usize i = 0u; i < m_path.size(); ++i) {
             if (m_path[i].kind == InspectStepKind::Child) {
@@ -633,6 +602,10 @@ void DataInspector::Render(
             if (segIdx < m_path.size()) {
                 pendingTrimDepth = segIdx;
             }
+        }
+
+        if (IsDirty()) {
+            Tag(ui, "Unsaved", {.size = UiSize::Sm, .variant = UiVariant::Warning});
         }
 
         if (m_hasSnapshot && m_snapshot.ok) {
@@ -720,9 +693,7 @@ void DataInspector::Render(
             }
         }
 
-        if (!opts.showTitleBar) {
-            renderHostAndWindowActions();
-        }
+        renderHostAndWindowActions();
     }
 
     if (pendingTrimDepth.has_value()) {

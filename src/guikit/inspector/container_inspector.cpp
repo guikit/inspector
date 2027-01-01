@@ -133,6 +133,19 @@ void ContainerInspector::Render(
             .size = UiSize::Sm,
             .width = SizeMode::Stretch
         });
+
+        if (!snapshot.formatBadge.empty()) {
+            Tag(ui, snapshot.formatBadge.as_ref(), {
+                .size = UiSize::Sm,
+                .variant = UiVariant::Primary
+            });
+        }
+        if (!snapshot.subtitle.empty()) {
+            Text(ui, snapshot.subtitle.as_ref(), {
+                .role = TextRole::LabelSmall,
+                .variant = UiVariant::Muted
+            });
+        }
     }
 
     const keel::StringRef query = m_filterQuery.as_ref().trim();

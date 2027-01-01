@@ -45,7 +45,6 @@ void InspectorModal::Render(
 
         bool requestClose = false;
         DataInspectorOptions viewOpts{};
-        viewOpts.showTitleBar = true;
         viewOpts.showFullscreenButton = true;
         viewOpts.showCloseButton = true;
         viewOpts.isFullscreen = m_fullscreen;

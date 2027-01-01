@@ -26,7 +26,6 @@ class HexInspector;
 
 /// Chrome, editing policy, and host-integration options for `DataInspector`.
 struct DataInspectorOptions {
-    bool showTitleBar = true;
     bool showFullscreenButton = false;
     bool showCloseButton = false;
     bool isFullscreen = false;
