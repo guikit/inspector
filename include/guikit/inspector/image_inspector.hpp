@@ -14,13 +14,13 @@ namespace guikit::inspector {
 /// Standalone Raster & Scientific Image Inspector widget (`PNG / JPEG / WebP / BMP / multi-page TIFF / GIF`).
 /// Wraps `guikit::ImageView` (Zoom/Pan, Histogram, per-channel Window/Level/Gamma, Colormap,
 /// Channel filter `RGB / R / G / B / Luma`, Line Profile, high-zoom pixel grid) with multi-page navigation.
-class ImageInspectorView {
+class ImageInspector {
 public:
-    ImageInspectorView() = default;
-    ~ImageInspectorView() noexcept = default;
+    ImageInspector() = default;
+    ~ImageInspector() noexcept = default;
 
-    ImageInspectorView(const ImageInspectorView&) = delete;
-    ImageInspectorView& operator=(const ImageInspectorView&) = delete;
+    ImageInspector(const ImageInspector&) = delete;
+    ImageInspector& operator=(const ImageInspector&) = delete;
 
     void ResetForTarget() noexcept;
 

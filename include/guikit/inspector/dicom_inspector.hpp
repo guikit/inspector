@@ -17,13 +17,13 @@ namespace guikit::inspector {
 /// Provides 3D multi-slice scrubbing, calibrated Hounsfield Unit (`HU`) Window/Level presets
 /// (*DICOM Header*, *Auto*, *Brain*, *Lung*, *Bone*, *Abdomen*), physical `mm` spacing telemetry,
 /// `guikit::ImageView` radiograph viewport, and a collapsible searchable DICOM `(gggg,eeee)` tag drawer.
-class DicomInspectorView {
+class DicomInspector {
 public:
-    DicomInspectorView() = default;
-    ~DicomInspectorView() noexcept = default;
+    DicomInspector() = default;
+    ~DicomInspector() noexcept = default;
 
-    DicomInspectorView(const DicomInspectorView&) = delete;
-    DicomInspectorView& operator=(const DicomInspectorView&) = delete;
+    DicomInspector(const DicomInspector&) = delete;
+    DicomInspector& operator=(const DicomInspector&) = delete;
 
     void ResetForTarget() noexcept;
 

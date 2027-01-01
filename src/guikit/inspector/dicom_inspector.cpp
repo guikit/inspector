@@ -1,4 +1,4 @@
-#include "guikit/inspector/views/dicom_inspector_view.hpp"
+#include "guikit/inspector/dicom_inspector.hpp"
 
 #include "guikit/core.hpp"
 #include "keel/format.h"
@@ -30,7 +30,7 @@ bool DicomContains(keel::StringRef hay, keel::StringRef needle) noexcept {
 
 } // namespace
 
-void DicomInspectorView::ResetForTarget() noexcept {
+void DicomInspector::ResetForTarget() noexcept {
     m_imgParams = ImageViewParams{};
     m_sliceIndex = 0u;
     m_windowInitializedForTarget = false;
@@ -40,7 +40,7 @@ void DicomInspectorView::ResetForTarget() noexcept {
     m_selectedTagRow = -1;
 }
 
-void DicomInspectorView::ApplyWindowLevel(keel::f32 windowWidth, keel::f32 windowCenter) noexcept {
+void DicomInspector::ApplyWindowLevel(keel::f32 windowWidth, keel::f32 windowCenter) noexcept {
     const keel::f32 ww = windowWidth > 1.0e-3f ? windowWidth : 1.0f;
     m_imgParams.initialized = true;
     m_imgParams.autoStrength = AutoWindowStrength::Off;
@@ -49,7 +49,7 @@ void DicomInspectorView::ApplyWindowLevel(keel::f32 windowWidth, keel::f32 windo
     m_imgParams.channels[0].gamma = 1.0f;
 }
 
-void DicomInspectorView::RenderToolbarControls(
+void DicomInspector::RenderToolbarControls(
     ToolbarScope& tb,
     const InspectImageMeta& meta
 ) {
@@ -83,7 +83,7 @@ void DicomInspectorView::RenderToolbarControls(
     });
 }
 
-void DicomInspectorView::Render(
+void DicomInspector::Render(
     Context& ui,
     IInspectSource& source,
     keel::StringRef rootUri,
@@ -99,7 +99,7 @@ void DicomInspectorView::Render(
         m_targetKey = keel::move(key);
         m_syncedGen = gen;
         if (meta.pageCount > 1u) {
-            m_sliceIndex = meta.pageCount / 2u; // Open middle axial slice by default
+            m_sliceIndex = meta.pageCount / 2u;
         }
     } else if (m_syncedGen != gen) {
         m_loadedSlice = 0xFFFFFFFFu;
@@ -135,7 +135,6 @@ void DicomInspectorView::Render(
         RenderToolbarControls(tb, meta);
     }
 
-    // Clinical metadata & 3D multi-slice scrubber header
     {
         auto strip = Row(ui, {
             .gap = 12.0f,

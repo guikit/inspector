@@ -1,8 +1,11 @@
 #pragma once
 
 #include "guikit/inspector/inspect_types.hpp"
+#include "guikit/plot/figure_document.hpp"
 #include "keel/array.h"
 #include "keel/core.h"
+#include "keel/encoding.h"
+#include "keel/filetype.h"
 #include "keel/function.h"
 #include "keel/ref.h"
 #include "keel/result.h"
@@ -11,12 +14,21 @@
 
 namespace guikit::inspector {
 
+/// Deep-clones a `guikit::plot::FigureDocument` (including all axes, series, baselines, and annotations).
+[[nodiscard]] guikit::plot::FigureDocument CloneFigureDocument(const guikit::plot::FigureDocument& src);
+
 /// Format- and transport-agnostic data provider consumed by all `guikit::inspector` widgets.
 /// Implementations never block the UI render loop: async providers populate `outPending = true`
-/// while background I/O or IPC fetches are in flight, and return `true` from `Pump()` when ready.
+/// while background I/O or IPC fetches are in flight, invoke the registered wake callback on
+/// worker completion, and return `true` from `Pump()` when results are ready on the UI thread.
 class IInspectSource {
 public:
     virtual ~IInspectSource() = default;
+
+    /// Registers an optional thread-safe wake callback (e.g. `MainWindow::WakeUp`) invoked when async jobs complete.
+    virtual void SetWakeCallback(keel::Function<void()> onWake) {
+        keel::discard(onWake);
+    }
 
     /// Drains any completed async results onto the UI thread. Returns true when new data arrived.
     virtual bool Pump() noexcept { return false; }
@@ -73,7 +85,75 @@ public:
         bool& outPending
     ) = 0;
 
-    /// Optional cell mutation hook for writable sources (e.g. live workspace tensors).
+    /// Queries one or more decoded `guikit::plot::FigureDocument`s for `FigureInspector` (`.fig` or live figures).
+    virtual bool QueryFigureDocument(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::Array<guikit::plot::FigureDocument>& outFigures,
+        bool& outPending
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        outFigures.clear();
+        outPending = false;
+        return false;
+    }
+
+    /// Queries decoded UTF-8 text (full document or read-only window `[windowOffset .. windowOffset+maxBytes)`).
+    virtual bool QueryTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 windowOffset,
+        keel::u32 maxBytes,
+        InspectTextPayload& outText,
+        bool& outPending
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        keel::discard(windowOffset);
+        keel::discard(maxBytes);
+        outText = InspectTextPayload{};
+        outPending = false;
+        return false;
+    }
+
+    /// Commits edited UTF-8 text back to the underlying file or in-memory target, preserving `encoding` and `eol`.
+    virtual bool CommitTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef utf8Text,
+        keel::TextEncoding encoding,
+        keel::EolKind eol,
+        keel::String& outError
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        keel::discard(utf8Text);
+        keel::discard(encoding);
+        keel::discard(eol);
+        outError = keel::String::from("Target is read-only");
+        return false;
+    }
+
+    /// Queries a virtualized raw byte window `[offset .. offset+length)` for `HexInspector`.
+    virtual bool QueryByteWindow(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 offset,
+        keel::u32 length,
+        InspectByteWindow& outWindow,
+        bool& outPending
+    ) {
+        keel::discard(rootUri);
+        keel::discard(path);
+        keel::discard(offset);
+        keel::discard(length);
+        outWindow = InspectByteWindow{};
+        outPending = false;
+        return false;
+    }
+
+    /// Optional cell mutation hook for writable tensor/table sources.
     virtual bool CommitTensorCell(
         keel::StringRef rootUri,
         keel::ArrayRef<InspectStep> path,
@@ -127,7 +207,7 @@ public:
         keel::ArrayRef<InspectAttribute> attributes = {}
     );
 
-    /// Registers a named-column table (`cols` columns x `rows` rows of formatted strings / optional numbers).
+    /// Registers a named-column table (`cols` columns x `rows` rows of formatted strings).
     void PutTable(
         keel::StringRef rootUri,
         keel::ArrayRef<InspectStep> path,
@@ -174,6 +254,62 @@ public:
         keel::ArrayRef<InspectAttribute> dicomTags
     );
 
+    /// Registers a scientific `FigureDocument` (or multi-figure list) for `FigureInspector`.
+    void PutFigure(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef title,
+        const guikit::plot::FigureDocument& figure,
+        keel::StringRef formatBadge = "FIG",
+        keel::ArrayRef<InspectAttribute> attributes = {}
+    );
+    void PutFigures(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef title,
+        keel::ArrayRef<guikit::plot::FigureDocument> figures,
+        keel::StringRef formatBadge = "FIG",
+        keel::ArrayRef<InspectAttribute> attributes = {}
+    );
+
+    /// Registers a plain-text or source-code document for `TextInspector` (and `HexInspector`).
+    void PutText(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef title,
+        keel::StringRef utf8Text,
+        bool writable = true,
+        keel::StringRef languageHint = {},
+        keel::StringRef formatBadge = "TEXT",
+        keel::ArrayRef<InspectAttribute> attributes = {}
+    );
+
+    /// Registers a Markdown document for `MarkdownInspector`, `TextInspector`, and `HexInspector`.
+    void PutMarkdown(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef title,
+        keel::StringRef utf8Markdown,
+        bool writable = true,
+        keel::ArrayRef<InspectAttribute> attributes = {}
+    );
+
+    /// Registers a raw binary buffer for `HexInspector`.
+    void PutBytes(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef title,
+        keel::ByteRef rawBytes,
+        keel::StringRef formatBadge = "BIN",
+        keel::ArrayRef<InspectAttribute> attributes = {}
+    );
+
+    /// Reads back the latest committed UTF-8 text stored at `(rootUri, path)` (empty if none).
+    [[nodiscard]] keel::String GetStoredText(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path = {}
+    ) const;
+
     [[nodiscard]] keel::u64 Generation() const noexcept override;
     bool QueryNode(
         keel::StringRef rootUri,
@@ -214,6 +350,36 @@ public:
         InspectImagePlane& outPlane,
         bool& outPending
     ) override;
+    bool QueryFigureDocument(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::Array<guikit::plot::FigureDocument>& outFigures,
+        bool& outPending
+    ) override;
+    bool QueryTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 windowOffset,
+        keel::u32 maxBytes,
+        InspectTextPayload& outText,
+        bool& outPending
+    ) override;
+    bool CommitTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef utf8Text,
+        keel::TextEncoding encoding,
+        keel::EolKind eol,
+        keel::String& outError
+    ) override;
+    bool QueryByteWindow(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 offset,
+        keel::u32 length,
+        InspectByteWindow& outWindow,
+        bool& outPending
+    ) override;
     bool CommitTensorCell(
         keel::StringRef rootUri,
         keel::ArrayRef<InspectStep> path,
@@ -229,9 +395,12 @@ private:
     keel::UniquePtr<Impl> m_impl{};
 };
 
-/// Direct `keelcpp`-backed file inspection source supporting `.mat`, `.h5`/`.hdf5`/`.nde`,
-/// `.wav`/`.flac`/`.mp3`/`.aiff`/`.caf`, `.png`/`.jpg`/`.webp`/`.tiff`/`.bmp`/`.gif`, `.dcm` (DICOM),
-/// and `.csv`/`.tsv`/`.xls`/`.xlsx`, with non-blocking background worker loading and LRU caching.
+/// Direct `keelcpp`-backed universal file inspection source supporting:
+/// - Scientific & engineering containers: `.fig`, `.mat` (v4/v6/v7/v7.3), `.h5`/`.hdf5`/`.nde`
+/// - Multi-file archives with recursive in-memory drill-in: `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.lz4`, `.tar.xz`/`.txz`, `.7z`
+/// - Structured documents & tables: `.json`, `.xml`, `.csv`, `.tsv`, `.xls`, `.xlsx`
+/// - Media & medical imaging: `.wav`, `.flac`, `.mp3`, `.aiff`, `.caf`, `.png`, `.jpg`, `.webp`, `.tiff`, `.bmp`, `.gif`, `.dcm` (DICOM)
+/// - Markdown, source code, plain text (UTF-8/UTF-16/CP1251/Latin-1 with atomic save), and universal Hex binary fallback.
 class FileInspectSource final : public IInspectSource {
 public:
     using VirtualFileReader = keel::Function<keel::Result<keel::Array<keel::u8>>(keel::StringRef path)>;
@@ -242,8 +411,26 @@ public:
     FileInspectSource(const FileInspectSource&) = delete;
     FileInspectSource& operator=(const FileInspectSource&) = delete;
 
-    /// Returns true if `path` (or optional 256-byte `magicPrefix`) matches a supported inspectable file format.
-    [[nodiscard]] static bool CanInspectFile(keel::StringRef path, keel::ByteRef magicPrefix = {}) noexcept;
+    /// Classifies `path` and optional `magicPrefix` via `keel::sniff_file_type` (`FileCategory`, `FileFormat`, MIME, text flag).
+    [[nodiscard]] static keel::FileTypeInfo ClassifyFile(
+        keel::StringRef path,
+        keel::ByteRef magicPrefix = {}
+    ) noexcept;
+
+    /// Returns true when `path` is a rich data/archive/media/document file suitable for default double-click
+    /// inspection in `Commander` or `NumKit` (explicitly excluding `.exe`/`.dll` executables and `.m`/`.cpp` scripts).
+    [[nodiscard]] static bool IsRichInspectableFile(
+        keel::StringRef path,
+        keel::ByteRef magicPrefix = {}
+    ) noexcept;
+
+    /// Alias for `IsRichInspectableFile` preserving double-click routing safety for hosts distinguishing data files from apps/scripts.
+    [[nodiscard]] static bool CanInspectFile(
+        keel::StringRef path,
+        keel::ByteRef magicPrefix = {}
+    ) noexcept {
+        return IsRichInspectableFile(path, magicPrefix);
+    }
 
     /// Optional custom byte-reader hook for virtual/sandboxed filesystems when path is not directly on host disk.
     void SetVirtualFileReader(VirtualFileReader reader);
@@ -252,10 +439,11 @@ public:
     void SetAsyncEnabled(bool enabled);
     [[nodiscard]] bool IsAsyncEnabled() const noexcept;
 
-    /// Drops cached file handles and decoded tiles/planes (e.g. on manual refresh).
+    /// Drops cached file handles and decoded tiles/planes/archives (e.g. on manual refresh).
     void InvalidateAll();
     void InvalidateFile(keel::StringRef path);
 
+    void SetWakeCallback(keel::Function<void()> onWake) override;
     bool Pump() noexcept override;
     [[nodiscard]] keel::u64 Generation() const noexcept override;
 
@@ -296,6 +484,36 @@ public:
         keel::ArrayRef<InspectStep> path,
         keel::u32 pageIndex,
         InspectImagePlane& outPlane,
+        bool& outPending
+    ) override;
+    bool QueryFigureDocument(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::Array<guikit::plot::FigureDocument>& outFigures,
+        bool& outPending
+    ) override;
+    bool QueryTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 windowOffset,
+        keel::u32 maxBytes,
+        InspectTextPayload& outText,
+        bool& outPending
+    ) override;
+    bool CommitTextData(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::StringRef utf8Text,
+        keel::TextEncoding encoding,
+        keel::EolKind eol,
+        keel::String& outError
+    ) override;
+    bool QueryByteWindow(
+        keel::StringRef rootUri,
+        keel::ArrayRef<InspectStep> path,
+        keel::u64 offset,
+        keel::u32 length,
+        InspectByteWindow& outWindow,
         bool& outPending
     ) override;
 

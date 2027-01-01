@@ -1,4 +1,4 @@
-#include "guikit/inspector/views/signal_inspector_view.hpp"
+#include "guikit/inspector/signal_inspector.hpp"
 
 #include "guikit/core.hpp"
 #include "keel/atomic.h"
@@ -12,7 +12,7 @@
 
 namespace guikit::inspector {
 
-struct SignalInspectorView::AudioPlayerState {
+struct SignalInspector::AudioPlayerState {
     struct SharedClip {
         keel::Array<keel::f32> planar{};
         keel::u32 channels = 0u;
@@ -30,14 +30,14 @@ struct SignalInspectorView::AudioPlayerState {
 #endif
 };
 
-SignalInspectorView::SignalInspectorView()
+SignalInspector::SignalInspector()
     : m_player(keel::make_unique<AudioPlayerState>()) {}
 
-SignalInspectorView::~SignalInspectorView() noexcept {
+SignalInspector::~SignalInspector() noexcept {
     StopPlayback();
 }
 
-void SignalInspectorView::ResetForTarget() noexcept {
+void SignalInspector::ResetForTarget() noexcept {
     StopPlayback();
     m_selectedChannel = 0;
     m_viewStartSec = 0.0;
@@ -48,7 +48,7 @@ void SignalInspectorView::ResetForTarget() noexcept {
     m_samplesGrid.ResetForTarget();
 }
 
-void SignalInspectorView::StopPlayback() noexcept {
+void SignalInspector::StopPlayback() noexcept {
     if (!m_player) {
         return;
     }
@@ -63,7 +63,7 @@ void SignalInspectorView::StopPlayback() noexcept {
 #endif
 }
 
-bool SignalInspectorView::IsPlaying() const noexcept {
+bool SignalInspector::IsPlaying() const noexcept {
     if (!m_player || !m_player->clip) {
         return false;
     }
@@ -74,7 +74,7 @@ bool SignalInspectorView::IsPlaying() const noexcept {
 #endif
 }
 
-void SignalInspectorView::StartOrTogglePlayback(const InspectSignalMeta& meta) {
+void SignalInspector::StartOrTogglePlayback(const InspectSignalMeta& meta) {
     if (IsPlaying()) {
         StopPlayback();
         return;
@@ -207,7 +207,7 @@ void SignalInspectorView::StartOrTogglePlayback(const InspectSignalMeta& meta) {
 #endif
 }
 
-void SignalInspectorView::RenderToolbarControls(
+void SignalInspector::RenderToolbarControls(
     ToolbarScope& tb,
     const InspectSignalMeta& meta
 ) {
@@ -224,25 +224,25 @@ void SignalInspectorView::RenderToolbarControls(
     tb.Separator();
 #endif
 
-    tb.Option(m_subMode, SignalViewSubMode::Split, {
+    tb.Option(m_subMode, SignalSubMode::Split, {
         .text = "Split",
         .tooltip = "Synchronized Waveform + STFT Spectrogram"
     });
-    tb.Option(m_subMode, SignalViewSubMode::Waveform, {
+    tb.Option(m_subMode, SignalSubMode::Waveform, {
         .text = "Waveform",
         .tooltip = "Full-height Waveform analyzer"
     });
-    tb.Option(m_subMode, SignalViewSubMode::Spectrogram, {
+    tb.Option(m_subMode, SignalSubMode::Spectrogram, {
         .text = "Spectrogram",
         .tooltip = "Full-height STFT Spectrogram"
     });
-    tb.Option(m_subMode, SignalViewSubMode::SamplesGrid, {
+    tb.Option(m_subMode, SignalSubMode::SamplesGrid, {
         .text = "Samples",
         .icon = Icon::Table(),
         .tooltip = "Virtualized [Frames x Channels] sample table"
     });
 
-    if (meta.channels > 1u && m_subMode != SignalViewSubMode::SamplesGrid) {
+    if (meta.channels > 1u && m_subMode != SignalSubMode::SamplesGrid) {
         tb.Separator();
         tb.Option(m_selectedChannel, keel::i32{-1}, {
             .text = "All Ch",
@@ -256,7 +256,7 @@ void SignalInspectorView::RenderToolbarControls(
         }
     }
 
-    if (m_subMode == SignalViewSubMode::Split || m_subMode == SignalViewSubMode::Spectrogram) {
+    if (m_subMode == SignalSubMode::Split || m_subMode == SignalSubMode::Spectrogram) {
         tb.Separator();
         tb.Option(m_fftSize, keel::u32{512u},  {.text = "512"});
         tb.Option(m_fftSize, keel::u32{1024u}, {.text = "1024"});
@@ -268,7 +268,7 @@ void SignalInspectorView::RenderToolbarControls(
     }
 }
 
-void SignalInspectorView::Render(
+void SignalInspector::Render(
     Context& ui,
     IInspectSource& source,
     keel::StringRef rootUri,
@@ -320,7 +320,7 @@ void SignalInspectorView::Render(
         RenderToolbarControls(tb, meta);
     }
 
-    if (m_subMode == SignalViewSubMode::SamplesGrid) {
+    if (m_subMode == SignalSubMode::SamplesGrid) {
         InspectTensorMeta gridMeta{};
         gridMeta.dtype = InspectDType::Float32;
         gridMeta.dims.push_back(meta.totalFrames);
@@ -351,9 +351,9 @@ void SignalInspectorView::Render(
     }
 
     const SignalDisplayMode dispMode =
-        (m_subMode == SignalViewSubMode::Waveform)
+        (m_subMode == SignalSubMode::Waveform)
             ? SignalDisplayMode::WaveformOnly
-            : (m_subMode == SignalViewSubMode::Spectrogram ? SignalDisplayMode::SpectrogramOnly : SignalDisplayMode::Split);
+            : (m_subMode == SignalSubMode::Spectrogram ? SignalDisplayMode::SpectrogramOnly : SignalDisplayMode::Split);
 
     auto renderSingleChannel = [&](keel::u32 ch, bool showOverview) {
         auto scope = ui.IdScope(keel::as<keel::u64>(ch));

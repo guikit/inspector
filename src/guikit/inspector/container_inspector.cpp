@@ -1,4 +1,4 @@
-#include "guikit/inspector/views/container_inspector_view.hpp"
+#include "guikit/inspector/container_inspector.hpp"
 
 #include "guikit/core.hpp"
 #include "keel/format.h"
@@ -47,31 +47,15 @@ keel::i32 CompareAsciiCaseInsensitive(keel::StringRef a, keel::StringRef b) noex
     return 0;
 }
 
-keel::String FormatHumanBytes(keel::u64 bytes) {
-    if (bytes == 0u) {
-        return keel::String::from("-");
-    }
-    if (bytes < 1024u) {
-        return keel::format("{} B", bytes);
-    }
-    if (bytes < 1024ULL * 1024ULL) {
-        return keel::format("{:.1f} KiB", keel::as<keel::f64>(bytes) / 1024.0);
-    }
-    if (bytes < 1024ULL * 1024ULL * 1024ULL) {
-        return keel::format("{:.2f} MiB", keel::as<keel::f64>(bytes) / (1024.0 * 1024.0));
-    }
-    return keel::format("{:.2f} GiB", keel::as<keel::f64>(bytes) / (1024.0 * 1024.0 * 1024.0));
-}
-
 } // namespace
 
-void ContainerInspectorView::ResetForTarget() noexcept {
+void ContainerInspector::ResetForTarget() noexcept {
     m_selectedItemRow = -1;
     m_selectedAttrRow = -1;
     m_filterQuery.clear();
 }
 
-void ContainerInspectorView::RenderToolbarControls(
+void ContainerInspector::RenderToolbarControls(
     ToolbarScope& tb,
     const InspectNodeSnapshot& snapshot
 ) {
@@ -89,7 +73,7 @@ void ContainerInspectorView::RenderToolbarControls(
     }
 }
 
-void ContainerInspectorView::Render(
+void ContainerInspector::Render(
     Context& ui,
     const InspectNodeSnapshot& snapshot,
     DrillCallback onDrill,
@@ -107,7 +91,6 @@ void ContainerInspectorView::Render(
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
     keel::discard(root);
 
-    // Filter & sub-tab bar
     {
         auto topBar = Row(ui, {
             .gap = 8.0f,
@@ -167,7 +150,6 @@ void ContainerInspectorView::Render(
             }
         }
 
-        // Insertion/shell sort on filtered indices when sorted
         if (m_sortDir != TableSortDirection::None && indices.size() > 1u) {
             const keel::i32 sign = (m_sortDir == TableSortDirection::Ascending) ? 1 : -1;
             for (keel::usize gap = indices.size() / 2u; gap > 0u; gap /= 2u) {
@@ -221,8 +203,12 @@ void ContainerInspectorView::Render(
             tbl.TextCell(item.name.as_ref());
             tbl.TextCell(item.typeLabel.as_ref());
             tbl.TextCell(item.dimsLabel.as_ref());
-            const keel::String szStr = FormatHumanBytes(item.byteSize);
-            tbl.TextCell(ui.AllocString(szStr.as_ref()));
+            if (item.byteSize == 0u) {
+                tbl.TextCell("-");
+            } else {
+                const keel::String szStr = FormatHumanBytes(item.byteSize);
+                tbl.TextCell(ui.AllocString(szStr.as_ref()));
+            }
             tbl.TextCell(item.preview.as_ref());
 
             if (row.DoubleClicked() && item.canDrill && onDrill) {
@@ -230,9 +216,10 @@ void ContainerInspectorView::Render(
             }
         }
 
-        if (ui.IsKeyPressed(Key::Enter) &&
+        if (!ui.WantsTextInput() &&
             m_selectedItemRow >= 0 &&
-            keel::as<keel::usize>(m_selectedItemRow) < indices.size()) {
+            keel::as<keel::usize>(m_selectedItemRow) < indices.size() &&
+            ui.ConsumeAction(KeyAction::Confirm)) {
             const auto& selItem = snapshot.children[indices[keel::as<keel::usize>(m_selectedItemRow)]];
             if (selItem.canDrill && onDrill) {
                 onDrill(selItem.step);
@@ -241,7 +228,6 @@ void ContainerInspectorView::Render(
         return;
     }
 
-    // Attributes / Tags Tab
     bool hasAnyTagCode = false;
     keel::Array<keel::usize> attrIndices{};
     attrIndices.reserve(snapshot.attributes.size());

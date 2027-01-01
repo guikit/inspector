@@ -1,4 +1,4 @@
-#include "guikit/inspector/views/tensor_inspector_view.hpp"
+#include "guikit/inspector/tensor_inspector.hpp"
 
 #include "guikit/core.hpp"
 #include "keel/format.h"
@@ -17,7 +17,6 @@ Color ComputeHeatmapBg(keel::f64 val, keel::f64 minVal, keel::f64 maxVal, bool d
     const keel::f64 t = (span > 1.0e-15)
         ? keel::clamp((val - minVal) / span, 0.0, 1.0)
         : 0.5;
-    // Diverging cool blue -> neutral -> warm coral/amber tint with subtle alpha so text stays crisp
     const keel::u8 alpha = darkTheme ? 76u : 58u;
     if (t < 0.5) {
         const keel::f64 u = (0.5 - t) * 2.0;
@@ -31,7 +30,7 @@ Color ComputeHeatmapBg(keel::f64 val, keel::f64 minVal, keel::f64 maxVal, bool d
 
 } // namespace
 
-void TensorInspectorView::ResetForTarget() noexcept {
+void TensorInspector::ResetForTarget() noexcept {
     m_grid.Reset();
     m_slice = InspectSliceSpec{};
     m_tiles.clear();
@@ -41,7 +40,7 @@ void TensorInspectorView::ResetForTarget() noexcept {
     m_editError.clear();
 }
 
-void TensorInspectorView::SwapAxes() noexcept {
+void TensorInspector::SwapAxes() noexcept {
     const keel::u32 tmp = m_slice.rowDim;
     m_slice.rowDim = m_slice.colDim;
     m_slice.colDim = tmp;
@@ -49,12 +48,11 @@ void TensorInspectorView::SwapAxes() noexcept {
     m_grid.ClearSelection();
 }
 
-void TensorInspectorView::RenderToolbarControls(
+void TensorInspector::RenderToolbarControls(
     ToolbarScope& tb,
     Context& ui,
     const InspectTensorMeta& meta
 ) {
-    keel::discard(ui);
     if (!meta.isTable && InspectDTypeIsNumeric(meta.dtype)) {
         tb.Option(m_numberFormat, InspectNumberFormat::Compact, {
             .text = "Compact",
@@ -103,7 +101,7 @@ void TensorInspectorView::RenderToolbarControls(
     }
 }
 
-void TensorInspectorView::Render(
+void TensorInspector::Render(
     Context& ui,
     IInspectSource& source,
     keel::StringRef rootUri,
@@ -266,13 +264,12 @@ void TensorInspectorView::Render(
         if (tb.Action({
                 .text = "Copy CSV",
                 .icon = Icon::Copy(),
-                .tooltip = "Copy selected cells (or visible block) as CSV"
+                .tooltip = ui.FormatTooltip("Copy selected cells as CSV", KeyAction::Copy)
             }).clicked) {
             copySelectionCsv();
         }
     }
 
-    // N-D Axis Slice Selector Strip (for 3D+ tensors)
     if (meta.dims.size() >= 3u) {
         auto sliceBar = Row(ui, {
             .gap = 8.0f,
@@ -314,7 +311,6 @@ void TensorInspectorView::Render(
         }
     }
 
-    // Summary Statistics Bar
     if (!meta.isTable && m_showStats && m_stats.valid && m_stats.finiteCount > 0u) {
         auto statsBar = Row(ui, {
             .gap = 16.0f,

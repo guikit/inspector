@@ -1,11 +1,11 @@
-#include "guikit/inspector/views/image_inspector_view.hpp"
+#include "guikit/inspector/image_inspector.hpp"
 
 #include "guikit/core.hpp"
 #include "keel/format.h"
 
 namespace guikit::inspector {
 
-void ImageInspectorView::ResetForTarget() noexcept {
+void ImageInspector::ResetForTarget() noexcept {
     m_imgParams = ImageViewParams{};
     m_pageIndex = 0u;
     m_loadedPage = 0xFFFFFFFFu;
@@ -13,7 +13,7 @@ void ImageInspectorView::ResetForTarget() noexcept {
     m_hasPlane = false;
 }
 
-void ImageInspectorView::RenderToolbarControls(
+void ImageInspector::RenderToolbarControls(
     ToolbarScope& tb,
     const InspectImageMeta& meta
 ) {
@@ -49,7 +49,7 @@ void ImageInspectorView::RenderToolbarControls(
     });
 }
 
-void ImageInspectorView::Render(
+void ImageInspector::Render(
     Context& ui,
     IInspectSource& source,
     keel::StringRef rootUri,

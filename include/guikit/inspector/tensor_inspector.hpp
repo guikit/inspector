@@ -16,26 +16,24 @@ namespace guikit::inspector {
 /// Standalone virtualized 2D/N-D Tensor & Table Grid Inspector widget (`O(visible cells)` per frame).
 /// Supports arbitrary N-D slice selection, axis transpose, Fixed/Scientific/Compact formatting,
 /// heatmap coloring, summary statistics strip, CSV clipboard copy, and optional inline cell editing.
-class TensorInspectorView {
+class TensorInspector {
 public:
     using DrillCellCallback = keel::Function<void(keel::u64 row, keel::u64 col)>;
 
-    TensorInspectorView() = default;
-    ~TensorInspectorView() noexcept = default;
+    TensorInspector() = default;
+    ~TensorInspector() noexcept = default;
 
-    TensorInspectorView(const TensorInspectorView&) = delete;
-    TensorInspectorView& operator=(const TensorInspectorView&) = delete;
+    TensorInspector(const TensorInspector&) = delete;
+    TensorInspector& operator=(const TensorInspector&) = delete;
 
     void ResetForTarget() noexcept;
 
-    /// Emits format, precision, heatmap, transpose, column-width, and Copy CSV controls into `tb`.
     void RenderToolbarControls(
         ToolbarScope& tb,
         Context& ui,
         const InspectTensorMeta& meta
     );
 
-    /// Renders optional N-D axis slice strip, stats strip, virtualized `guikit::DataGrid`, and status bar.
     void Render(
         Context& ui,
         IInspectSource& source,

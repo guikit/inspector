@@ -126,6 +126,19 @@ keel::String FormatDimensionsText(keel::ArrayRef<keel::u64> dims) {
     return out;
 }
 
+keel::String FormatHumanBytes(keel::u64 bytes) {
+    if (bytes < 1024u) {
+        return keel::format("{} B", bytes);
+    }
+    if (bytes < 1024ULL * 1024ULL) {
+        return keel::format("{:.1f} KiB", keel::as<keel::f64>(bytes) / 1024.0);
+    }
+    if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        return keel::format("{:.2f} MiB", keel::as<keel::f64>(bytes) / (1024.0 * 1024.0));
+    }
+    return keel::format("{:.2f} GiB", keel::as<keel::f64>(bytes) / (1024.0 * 1024.0 * 1024.0));
+}
+
 keel::String FormatInspectNumber(
     keel::f64 val,
     InspectNumberFormat mode,
@@ -138,7 +151,7 @@ keel::String FormatInspectNumber(
         return val < 0.0 ? keel::String::from("-Inf") : keel::String::from("Inf");
     }
     if (val == 0.0) {
-        val = 0.0; // Normalize -0.0
+        val = 0.0;
     }
     const keel::i32 prec = precision < 1 ? 1 : (precision > 14 ? 14 : precision);
     char buf[96]{};
@@ -365,6 +378,36 @@ ImageViewData InspectImagePlane::AsImageViewData() const noexcept {
     }
 }
 
+InspectFigureMeta InspectFigureMeta::Clone() const {
+    InspectFigureMeta out{};
+    out.figureCount = figureCount;
+    out.axesCount = axesCount;
+    out.seriesCount = seriesCount;
+    out.has3D = has3D;
+    out.schemaLabel = schemaLabel.clone();
+    return out;
+}
+
+InspectTextMeta InspectTextMeta::Clone() const {
+    InspectTextMeta out{};
+    out.encoding = encoding;
+    out.eol = eol;
+    out.hasBom = hasBom;
+    out.writable = writable;
+    out.isWindowed = isWindowed;
+    out.totalBytes = totalBytes;
+    out.lineCount = lineCount;
+    out.languageHint = languageHint.clone();
+    return out;
+}
+
+InspectBinaryMeta InspectBinaryMeta::Clone() const {
+    InspectBinaryMeta out{};
+    out.totalBytes = totalBytes;
+    out.mimeType = mimeType.clone();
+    return out;
+}
+
 InspectNodeSnapshot InspectNodeSnapshot::Clone() const {
     InspectNodeSnapshot out{};
     out.ok = ok;
@@ -373,11 +416,7 @@ InspectNodeSnapshot InspectNodeSnapshot::Clone() const {
     out.title = title.clone();
     out.subtitle = subtitle.clone();
     out.formatBadge = formatBadge.clone();
-    out.canViewAsContainer = canViewAsContainer;
-    out.canViewAsTensor = canViewAsTensor;
-    out.canViewAsSignal = canViewAsSignal;
-    out.canViewAsImage = canViewAsImage;
-    out.canViewAsDicom = canViewAsDicom;
+    out.viewMask = viewMask;
     out.children.reserve(children.size());
     for (keel::usize i = 0u; i < children.size(); ++i) {
         out.children.push_back(children[i].Clone());
@@ -389,6 +428,9 @@ InspectNodeSnapshot InspectNodeSnapshot::Clone() const {
     out.tensor = tensor.Clone();
     out.signal = signal.Clone();
     out.image = image.Clone();
+    out.figure = figure.Clone();
+    out.text = text.Clone();
+    out.binary = binary.Clone();
     return out;
 }
 

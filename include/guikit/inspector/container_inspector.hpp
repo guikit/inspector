@@ -18,17 +18,17 @@ enum class ContainerInspectorTab : keel::u8 {
 };
 
 /// Standalone hierarchical Container & Metadata/Tags Inspector widget.
-/// Renders sortable, filterable child items (`.mat` variables/fields/cells, `.h5` groups/datasets,
-/// `.xlsx` sheets) alongside node attributes / headers / DICOM `(gggg,eeee)` tags.
-class ContainerInspectorView {
+/// Renders sortable, filterable child items (`.zip`/`.tar`/`.7z` entries, `.json`/`.xml` nodes,
+/// `.mat` variables/fields/cells, `.h5` groups/datasets, `.xlsx` sheets) alongside node attributes / tags.
+class ContainerInspector {
 public:
     using DrillCallback = keel::Function<void(const InspectStep& step)>;
 
-    ContainerInspectorView() = default;
-    ~ContainerInspectorView() noexcept = default;
+    ContainerInspector() = default;
+    ~ContainerInspector() noexcept = default;
 
-    ContainerInspectorView(const ContainerInspectorView&) = delete;
-    ContainerInspectorView& operator=(const ContainerInspectorView&) = delete;
+    ContainerInspector(const ContainerInspector&) = delete;
+    ContainerInspector& operator=(const ContainerInspector&) = delete;
 
     void ResetForTarget() noexcept;
 

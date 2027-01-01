@@ -16,6 +16,19 @@ void CloneAttributesInto(keel::ArrayRef<InspectAttribute> src, keel::Array<Inspe
     }
 }
 
+keel::usize CountLinesInUtf8(keel::StringRef s) noexcept {
+    if (s.empty()) {
+        return 0u;
+    }
+    keel::usize lines = 1u;
+    for (keel::usize i = 0u; i < s.size(); ++i) {
+        if (s[i] == '\n') {
+            ++lines;
+        }
+    }
+    return lines;
+}
+
 keel::usize ComputeColMajorLinearIndex(
     keel::ArrayRef<keel::u64> dims,
     const InspectSliceSpec& slice,
@@ -97,7 +110,238 @@ void BuildSignalOverview(
     }
 }
 
+guikit::plot::SeriesDocument CloneSeriesDoc(const guikit::plot::SeriesDocument& src) {
+    guikit::plot::SeriesDocument dst{};
+    dst.nodeId = src.nodeId;
+    dst.seriesIndex = src.seriesIndex;
+    dst.kind = src.kind;
+    dst.visible = src.visible;
+    dst.handleVisible = src.handleVisible;
+    dst.rightYAxis = src.rightYAxis;
+    dst.is3D = src.is3D;
+    dst.contourFilled = src.contourFilled;
+    dst.contourAtZMin = src.contourAtZMin;
+    dst.barStacked = src.barStacked;
+    dst.barHorizontal = src.barHorizontal;
+    dst.quiverAutoscale = src.quiverAutoscale;
+    dst.fontBold = src.fontBold;
+    dst.fontItalic = src.fontItalic;
+    dst.textClip = src.textClip;
+    dst.textBox = src.textBox;
+    dst.halign = src.halign;
+    dst.valign = src.valign;
+    dst.cdataCols = src.cdataCols;
+    dst.gridRows = src.gridRows;
+    dst.gridCols = src.gridCols;
+    dst.imageRows = src.imageRows;
+    dst.imageCols = src.imageCols;
+    dst.label = src.label.clone();
+    dst.marker = src.marker.clone();
+    dst.x = src.x.clone();
+    dst.y = src.y.clone();
+    dst.z = src.z.clone();
+    dst.aux1 = src.aux1.clone();
+    dst.aux2 = src.aux2.clone();
+    dst.sizes = src.sizes.clone();
+    dst.cdata = src.cdata.clone();
+    dst.imagePixels = src.imagePixels.clone();
+    dst.boxes.reserve(src.boxes.size());
+    for (keel::usize i = 0u; i < src.boxes.size(); ++i) {
+        guikit::plot::BoxSummaryDocument b{};
+        b.xPos = src.boxes[i].xPos;
+        b.boxWidth = src.boxes[i].boxWidth;
+        b.q1 = src.boxes[i].q1;
+        b.median = src.boxes[i].median;
+        b.q3 = src.boxes[i].q3;
+        b.whiskerLo = src.boxes[i].whiskerLo;
+        b.whiskerHi = src.boxes[i].whiskerHi;
+        b.outliers = src.boxes[i].outliers.clone();
+        dst.boxes.push_back(keel::move(b));
+    }
+    dst.color = src.color;
+    dst.faceColor = src.faceColor;
+    dst.edgeColor = src.edgeColor;
+    dst.markerFaceColor = src.markerFaceColor;
+    dst.markerEdgeColor = src.markerEdgeColor;
+    dst.faceMode = src.faceMode;
+    dst.edgeMode = src.edgeMode;
+    dst.markerFaceMode = src.markerFaceMode;
+    dst.markerEdgeMode = src.markerEdgeMode;
+    dst.lineStyle = src.lineStyle;
+    dst.lineWidth = src.lineWidth;
+    dst.markerSize = src.markerSize;
+    dst.faceAlpha = src.faceAlpha;
+    dst.barWidth = src.barWidth;
+    dst.baseValue = src.baseValue;
+    dst.quiverScale = src.quiverScale;
+    dst.cMin = src.cMin;
+    dst.cMax = src.cMax;
+    dst.fontSize = src.fontSize;
+    dst.textRotation = src.textRotation;
+    dst.textMargin = src.textMargin;
+    return dst;
+}
+
+guikit::plot::AxesDocument CloneAxesDoc(const guikit::plot::AxesDocument& src) {
+    guikit::plot::AxesDocument dst{};
+    dst.nodeId = src.nodeId;
+    dst.isHeatmap = src.isHeatmap;
+    dst.polar = src.polar;
+    dst.is3D = src.is3D;
+    dst.has3DContent = src.has3DContent;
+    dst.visible = src.visible;
+    dst.boxOn = src.boxOn;
+    dst.xGrid = src.xGrid;
+    dst.yGrid = src.yGrid;
+    dst.zGrid = src.zGrid;
+    dst.gridMinor = src.gridMinor;
+    dst.xMinorGrid = src.xMinorGrid;
+    dst.yMinorGrid = src.yMinorGrid;
+    dst.zMinorGrid = src.zMinorGrid;
+    dst.gridLineStyle = src.gridLineStyle;
+    dst.minorGridLineStyle = src.minorGridLineStyle;
+    dst.gridAlpha = src.gridAlpha;
+    dst.aspectPreset = src.aspectPreset;
+    dst.tightLimits = src.tightLimits;
+    dst.titleVisible = src.titleVisible;
+    dst.xLabelVisible = src.xLabelVisible;
+    dst.yLabelVisible = src.yLabelVisible;
+    dst.y2LabelVisible = src.y2LabelVisible;
+    dst.zLabelVisible = src.zLabelVisible;
+    dst.colormapReversed = src.colormapReversed;
+    dst.climAuto = src.climAuto;
+    dst.xLog = src.xLog;
+    dst.yLog = src.yLog;
+    dst.y2Log = src.y2Log;
+    dst.zLog = src.zLog;
+    dst.xReverse = src.xReverse;
+    dst.yReverse = src.yReverse;
+    dst.zReverse = src.zReverse;
+    dst.yyEnabled = src.yyEnabled;
+    dst.hasYLeftColor = src.hasYLeftColor;
+    dst.hasYRightColor = src.hasYRightColor;
+    dst.hasDataAspect = src.hasDataAspect;
+    dst.hasPba = src.hasPba;
+    dst.thetaClockwise = src.thetaClockwise;
+    dst.colorbarVisible = src.colorbarVisible;
+    dst.legendVisible = src.legendVisible;
+    dst.legendBoxOn = src.legendBoxOn;
+    dst.cellLabelVisible = src.cellLabelVisible;
+    dst.linkX = src.linkX;
+    dst.linkY = src.linkY;
+    dst.linkGroupId = src.linkGroupId;
+    dst.hasExplicitXLim = src.hasExplicitXLim;
+    dst.hasExplicitYLim = src.hasExplicitYLim;
+    dst.hasExplicitY2Lim = src.hasExplicitY2Lim;
+    dst.hasExplicitZLim = src.hasExplicitZLim;
+    dst.hasExplicitRLim = src.hasExplicitRLim;
+    dst.hasExplicitCLim = src.hasExplicitCLim;
+    dst.posLeft = src.posLeft;
+    dst.posBottom = src.posBottom;
+    dst.posWidth = src.posWidth;
+    dst.posHeight = src.posHeight;
+    dst.posIsOuterSlot = src.posIsOuterSlot;
+    dst.xLo = src.xLo;
+    dst.xHi = src.xHi;
+    dst.yLo = src.yLo;
+    dst.yHi = src.yHi;
+    dst.y2Lo = src.y2Lo;
+    dst.y2Hi = src.y2Hi;
+    dst.zLo = src.zLo;
+    dst.zHi = src.zHi;
+    dst.rLo = src.rLo;
+    dst.rHi = src.rHi;
+    dst.cLo = src.cLo;
+    dst.cHi = src.cHi;
+    dst.darX = src.darX;
+    dst.darY = src.darY;
+    dst.darZ = src.darZ;
+    dst.pbaX = src.pbaX;
+    dst.pbaY = src.pbaY;
+    dst.pbaZ = src.pbaZ;
+    dst.viewAz = src.viewAz;
+    dst.viewEl = src.viewEl;
+    dst.rAxisDeg = src.rAxisDeg;
+    dst.yLeftColor = src.yLeftColor;
+    dst.yRightColor = src.yRightColor;
+    dst.fontSize = src.fontSize;
+    dst.lineWidth = src.lineWidth;
+    dst.xTickRot = src.xTickRot;
+    dst.yTickRot = src.yTickRot;
+    dst.title = src.title.clone();
+    dst.subtitle = src.subtitle.clone();
+    dst.xLabel = src.xLabel.clone();
+    dst.yLabel = src.yLabel.clone();
+    dst.yLabel2 = src.yLabel2.clone();
+    dst.zLabel = src.zLabel.clone();
+    dst.colormapName = src.colormapName.clone();
+    dst.colorbarLocation = src.colorbarLocation.clone();
+    dst.colorbarLabel = src.colorbarLabel.clone();
+    dst.legendLocation = src.legendLocation.clone();
+    dst.thetaZeroLoc = src.thetaZeroLoc.clone();
+    dst.xTicks = src.xTicks.clone();
+    dst.yTicks = src.yTicks.clone();
+    dst.zTicks = src.zTicks.clone();
+    dst.rTicks = src.rTicks.clone();
+    dst.thetaTicks = src.thetaTicks.clone();
+    for (const auto& s : src.xTickLabels) dst.xTickLabels.push_back(s.clone());
+    for (const auto& s : src.yTickLabels) dst.yTickLabels.push_back(s.clone());
+    for (const auto& s : src.zTickLabels) dst.zTickLabels.push_back(s.clone());
+    for (const auto& s : src.thetaTickLabels) dst.thetaTickLabels.push_back(s.clone());
+    dst.series.reserve(src.series.size());
+    for (keel::usize i = 0u; i < src.series.size(); ++i) {
+        dst.series.push_back(CloneSeriesDoc(src.series[i]));
+    }
+    dst.CaptureBaselineIfNeeded();
+    return dst;
+}
+
 } // namespace
+
+guikit::plot::FigureDocument CloneFigureDocument(const guikit::plot::FigureDocument& src) {
+    guikit::plot::FigureDocument dst{};
+    dst.figNodeId = src.figNodeId;
+    dst.figNumber = src.figNumber;
+    dst.generation = src.generation;
+    dst.currentAxesId = src.currentAxesId;
+    dst.bgColor = src.bgColor;
+    dst.name = src.name.clone();
+    dst.displayTitle = src.displayTitle.clone();
+    dst.superTitle = src.superTitle.clone();
+    dst.superTitleFontSize = src.superTitleFontSize;
+    dst.superTitleBold = src.superTitleBold;
+    dst.superTitleVisible = src.superTitleVisible;
+    dst.canvasTheme = src.canvasTheme;
+    dst.seriesPalette = src.seriesPalette;
+    dst.hasCustomSeriesPalette = src.hasCustomSeriesPalette;
+    dst.axes.reserve(src.axes.size());
+    for (keel::usize i = 0u; i < src.axes.size(); ++i) {
+        dst.axes.push_back(CloneAxesDoc(src.axes[i]));
+    }
+    dst.annotations.reserve(src.annotations.size());
+    for (keel::usize i = 0u; i < src.annotations.size(); ++i) {
+        guikit::plot::AnnotationDocument a{};
+        a.nodeId = src.annotations[i].nodeId;
+        a.shapeType = src.annotations[i].shapeType.clone();
+        a.x1 = src.annotations[i].x1;
+        a.y1 = src.annotations[i].y1;
+        a.x2 = src.annotations[i].x2;
+        a.y2 = src.annotations[i].y2;
+        a.text = src.annotations[i].text.clone();
+        a.color = src.annotations[i].color;
+        a.faceColor = src.annotations[i].faceColor;
+        a.hasFaceColor = src.annotations[i].hasFaceColor;
+        a.hasEdge = src.annotations[i].hasEdge;
+        a.halign = src.annotations[i].halign;
+        a.valign = src.annotations[i].valign;
+        a.fontSize = src.annotations[i].fontSize;
+        a.fontBold = src.annotations[i].fontBold;
+        a.fontItalic = src.annotations[i].fontItalic;
+        dst.annotations.push_back(keel::move(a));
+    }
+    dst.CaptureBaselineIfNeeded();
+    return dst;
+}
 
 struct InMemoryInspectSource::Impl {
     struct NodeEntry {
@@ -108,6 +352,9 @@ struct InMemoryInspectSource::Impl {
         keel::Array<keel::f32> signalPlanar{};
         keel::Array<keel::u8> imagePagesU8{};
         keel::Array<keel::f32> dicomSlicesHu{};
+        keel::Array<guikit::plot::FigureDocument> figures{};
+        keel::String textUtf8{};
+        keel::Array<keel::u8> rawBytes{};
     };
 
     keel::Array<NodeEntry> entries{};
@@ -180,7 +427,7 @@ void InMemoryInspectSource::PutContainer(
         children.size(),
         attributes.size()
     );
-    entry.snapshot.canViewAsContainer = true;
+    entry.snapshot.viewMask = InspectViewMask::Container;
     entry.snapshot.children.reserve(children.size());
     for (keel::usize i = 0u; i < children.size(); ++i) {
         entry.snapshot.children.push_back(children[i].Clone());
@@ -211,8 +458,10 @@ void InMemoryInspectSource::PutTensorF64(
     entry.snapshot.tensor.readOnly = !writable;
     const keel::String dimStr = FormatDimensionsText(dims);
     entry.snapshot.subtitle = keel::format("{} float64", dimStr.as_ref());
-    entry.snapshot.canViewAsTensor = true;
-    entry.snapshot.canViewAsContainer = !attributes.empty();
+    entry.snapshot.viewMask = InspectViewMask::Tensor | InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
 
     const keel::u64 total = entry.snapshot.tensor.Numel();
     if (dims.size() <= 2u && total >= 32u) {
@@ -222,7 +471,7 @@ void InMemoryInspectSource::PutTensorF64(
         const keel::u64 frames = colFrames ? rows : cols;
         const keel::u32 chs = keel::as<keel::u32>(colFrames ? cols : rows);
         if (chs >= 1u && chs <= 16u && frames >= 32u) {
-            entry.snapshot.canViewAsSignal = true;
+            entry.snapshot.viewMask |= InspectViewMask::Signal;
             entry.snapshot.signal.sampleRate = 1000.0;
             entry.snapshot.signal.totalFrames = frames;
             entry.snapshot.signal.channels = chs;
@@ -234,7 +483,7 @@ void InMemoryInspectSource::PutTensorF64(
     }
     if ((dims.size() == 2u && dims[0] >= 4u && dims[1] >= 4u) ||
         (dims.size() == 3u && dims[0] >= 4u && dims[1] >= 4u && (dims[2] == 1u || dims[2] == 3u || dims[2] == 4u))) {
-        entry.snapshot.canViewAsImage = true;
+        entry.snapshot.viewMask |= InspectViewMask::Image;
         entry.snapshot.image.height = keel::as<keel::u32>(dims[0]);
         entry.snapshot.image.width = keel::as<keel::u32>(dims[1]);
         entry.snapshot.image.channels = dims.size() == 3u ? keel::as<keel::u32>(dims[2]) : 1u;
@@ -248,6 +497,7 @@ void InMemoryInspectSource::PutTensorF64(
     for (keel::usize i = 0u; i < colMajorValues.size(); ++i) {
         entry.tensorColMajor.push_back(colMajorValues[i]);
     }
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(entry.tensorColMajor.size() * sizeof(keel::f64));
     CloneAttributesInto(attributes, entry.snapshot.attributes);
     ++m_impl->generation;
 }
@@ -267,8 +517,10 @@ void InMemoryInspectSource::PutTable(
     entry.snapshot.title = keel::String::from(title);
     entry.snapshot.formatBadge = keel::String::from("TABLE");
     entry.snapshot.subtitle = keel::format("{} rows x {} columns", rowCount, columns.size());
-    entry.snapshot.canViewAsTensor = true;
-    entry.snapshot.canViewAsContainer = !attributes.empty();
+    entry.snapshot.viewMask = InspectViewMask::Tensor;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
     entry.snapshot.tensor.dtype = InspectDType::Table;
     entry.snapshot.tensor.isTable = true;
     entry.snapshot.tensor.readOnly = true;
@@ -303,9 +555,10 @@ void InMemoryInspectSource::PutSignalF32(
     entry.snapshot.kind = InspectNodeKind::Signal;
     entry.snapshot.title = keel::String::from(title);
     entry.snapshot.formatBadge = keel::String::from(formatBadge);
-    entry.snapshot.canViewAsSignal = true;
-    entry.snapshot.canViewAsTensor = true;
-    entry.snapshot.canViewAsContainer = !attributes.empty();
+    entry.snapshot.viewMask = InspectViewMask::Signal | InspectViewMask::Tensor | InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
 
     auto& sig = entry.snapshot.signal;
     sig.sampleRate = sr;
@@ -335,6 +588,7 @@ void InMemoryInspectSource::PutSignalF32(
     entry.snapshot.tensor.dims.push_back(totalFrames);
     entry.snapshot.tensor.dims.push_back(keel::as<keel::u64>(channels));
     entry.snapshot.tensor.readOnly = true;
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(entry.signalPlanar.size() * sizeof(keel::f32));
     entry.snapshot.subtitle = keel::format(
         "{} ch, {} Hz, {} frames",
         channels,
@@ -364,9 +618,10 @@ void InMemoryInspectSource::PutImageU8(
     entry.snapshot.kind = InspectNodeKind::Image;
     entry.snapshot.title = keel::String::from(title);
     entry.snapshot.formatBadge = keel::String::from(formatBadge);
-    entry.snapshot.canViewAsImage = true;
-    entry.snapshot.canViewAsTensor = true;
-    entry.snapshot.canViewAsContainer = !attributes.empty();
+    entry.snapshot.viewMask = InspectViewMask::Image | InspectViewMask::Tensor | InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
 
     auto& img = entry.snapshot.image;
     img.width = width;
@@ -403,6 +658,7 @@ void InMemoryInspectSource::PutImageU8(
     for (keel::usize i = 0u; i < allPagesPixels.size(); ++i) {
         entry.imagePagesU8.push_back(allPagesPixels[i]);
     }
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(entry.imagePagesU8.size());
     CloneAttributesInto(attributes, entry.snapshot.attributes);
     ++m_impl->generation;
 }
@@ -421,10 +677,9 @@ void InMemoryInspectSource::PutDicomVolumeF32(
         ? meta.seriesDescription.clone()
         : keel::String::from("DICOM Series");
     entry.snapshot.formatBadge = keel::String::from("DICOM");
-    entry.snapshot.canViewAsDicom = true;
-    entry.snapshot.canViewAsImage = true;
-    entry.snapshot.canViewAsTensor = true;
-    entry.snapshot.canViewAsContainer = true;
+    entry.snapshot.viewMask =
+        InspectViewMask::Dicom | InspectViewMask::Image |
+        InspectViewMask::Tensor | InspectViewMask::Container | InspectViewMask::Hex;
     entry.snapshot.image = meta.Clone();
     entry.snapshot.image.isDicom = true;
     entry.snapshot.image.sampleFormat = ImageSampleFormat::Float32;
@@ -451,8 +706,190 @@ void InMemoryInspectSource::PutDicomVolumeF32(
     for (keel::usize i = 0u; i < allSlicesHu.size(); ++i) {
         entry.dicomSlicesHu.push_back(allSlicesHu[i]);
     }
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(entry.dicomSlicesHu.size() * sizeof(keel::f32));
     CloneAttributesInto(dicomTags, entry.snapshot.attributes);
     ++m_impl->generation;
+}
+
+void InMemoryInspectSource::PutFigure(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef title,
+    const guikit::plot::FigureDocument& figure,
+    keel::StringRef formatBadge,
+    keel::ArrayRef<InspectAttribute> attributes
+) {
+    PutFigures(
+        rootUri,
+        path,
+        title,
+        keel::ArrayRef<guikit::plot::FigureDocument>(&figure, 1u),
+        formatBadge,
+        attributes
+    );
+}
+
+void InMemoryInspectSource::PutFigures(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef title,
+    keel::ArrayRef<guikit::plot::FigureDocument> figures,
+    keel::StringRef formatBadge,
+    keel::ArrayRef<InspectAttribute> attributes
+) {
+    auto& entry = m_impl->Upsert(FormatInspectPathKey(rootUri, path));
+    entry.snapshot.ok = true;
+    entry.snapshot.kind = InspectNodeKind::Figure;
+    entry.snapshot.title = keel::String::from(title);
+    entry.snapshot.formatBadge = keel::String::from(formatBadge);
+    entry.snapshot.viewMask = InspectViewMask::Figure;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
+
+    keel::u32 axesTotal = 0u;
+    keel::u32 seriesTotal = 0u;
+    bool any3d = false;
+    entry.figures.reserve(figures.size());
+    for (keel::usize i = 0u; i < figures.size(); ++i) {
+        axesTotal += keel::as<keel::u32>(figures[i].axes.size());
+        for (const auto& ax : figures[i].axes) {
+            seriesTotal += keel::as<keel::u32>(ax.series.size());
+            if (ax.is3D) any3d = true;
+        }
+        entry.figures.push_back(CloneFigureDocument(figures[i]));
+    }
+    entry.snapshot.figure.figureCount = keel::as<keel::u32>(figures.size());
+    entry.snapshot.figure.axesCount = axesTotal;
+    entry.snapshot.figure.seriesCount = seriesTotal;
+    entry.snapshot.figure.has3D = any3d;
+    entry.snapshot.figure.schemaLabel = keel::String::from("In-Memory Figure");
+    entry.snapshot.subtitle = keel::format(
+        "{} figure{}, {} subplot{}, {} series",
+        figures.size(),
+        figures.size() == 1u ? "" : "s",
+        axesTotal,
+        axesTotal == 1u ? "" : "s",
+        seriesTotal
+    );
+    CloneAttributesInto(attributes, entry.snapshot.attributes);
+    ++m_impl->generation;
+}
+
+void InMemoryInspectSource::PutText(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef title,
+    keel::StringRef utf8Text,
+    bool writable,
+    keel::StringRef languageHint,
+    keel::StringRef formatBadge,
+    keel::ArrayRef<InspectAttribute> attributes
+) {
+    auto& entry = m_impl->Upsert(FormatInspectPathKey(rootUri, path));
+    entry.snapshot.ok = true;
+    entry.snapshot.kind = InspectNodeKind::Text;
+    entry.snapshot.title = keel::String::from(title);
+    entry.snapshot.formatBadge = keel::String::from(formatBadge);
+    entry.snapshot.viewMask = InspectViewMask::Text | InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
+
+    entry.textUtf8 = keel::String::from(utf8Text);
+    const auto encInfo = keel::detect_text_encoding(
+        keel::ByteRef(reinterpret_cast<const keel::u8*>(utf8Text.data()), utf8Text.size())
+    );
+    entry.snapshot.text.encoding = keel::TextEncoding::Utf8;
+    entry.snapshot.text.eol = (encInfo.eol == keel::EolKind::Mixed) ? keel::EolKind::Lf : encInfo.eol;
+    entry.snapshot.text.writable = writable;
+    entry.snapshot.text.totalBytes = keel::as<keel::u64>(utf8Text.size());
+    entry.snapshot.text.lineCount = CountLinesInUtf8(utf8Text);
+    entry.snapshot.text.languageHint = keel::String::from(languageHint.empty() ? title : languageHint);
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(utf8Text.size());
+    entry.snapshot.subtitle = keel::format(
+        "{} lines, {}",
+        entry.snapshot.text.lineCount,
+        FormatHumanBytes(entry.snapshot.text.totalBytes).as_ref()
+    );
+    CloneAttributesInto(attributes, entry.snapshot.attributes);
+    ++m_impl->generation;
+}
+
+void InMemoryInspectSource::PutMarkdown(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef title,
+    keel::StringRef utf8Markdown,
+    bool writable,
+    keel::ArrayRef<InspectAttribute> attributes
+) {
+    auto& entry = m_impl->Upsert(FormatInspectPathKey(rootUri, path));
+    entry.snapshot.ok = true;
+    entry.snapshot.kind = InspectNodeKind::Markdown;
+    entry.snapshot.title = keel::String::from(title);
+    entry.snapshot.formatBadge = keel::String::from("MD");
+    entry.snapshot.viewMask = InspectViewMask::Markdown | InspectViewMask::Text | InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
+
+    entry.textUtf8 = keel::String::from(utf8Markdown);
+    const auto encInfo = keel::detect_text_encoding(
+        keel::ByteRef(reinterpret_cast<const keel::u8*>(utf8Markdown.data()), utf8Markdown.size())
+    );
+    entry.snapshot.text.encoding = keel::TextEncoding::Utf8;
+    entry.snapshot.text.eol = (encInfo.eol == keel::EolKind::Mixed) ? keel::EolKind::Lf : encInfo.eol;
+    entry.snapshot.text.writable = writable;
+    entry.snapshot.text.totalBytes = keel::as<keel::u64>(utf8Markdown.size());
+    entry.snapshot.text.lineCount = CountLinesInUtf8(utf8Markdown);
+    entry.snapshot.text.languageHint = keel::String::from("markdown");
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(utf8Markdown.size());
+    entry.snapshot.subtitle = keel::format(
+        "{} lines, {}",
+        entry.snapshot.text.lineCount,
+        FormatHumanBytes(entry.snapshot.text.totalBytes).as_ref()
+    );
+    CloneAttributesInto(attributes, entry.snapshot.attributes);
+    ++m_impl->generation;
+}
+
+void InMemoryInspectSource::PutBytes(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef title,
+    keel::ByteRef rawBytes,
+    keel::StringRef formatBadge,
+    keel::ArrayRef<InspectAttribute> attributes
+) {
+    auto& entry = m_impl->Upsert(FormatInspectPathKey(rootUri, path));
+    entry.snapshot.ok = true;
+    entry.snapshot.kind = InspectNodeKind::Binary;
+    entry.snapshot.title = keel::String::from(title);
+    entry.snapshot.formatBadge = keel::String::from(formatBadge);
+    entry.snapshot.viewMask = InspectViewMask::Hex;
+    if (!attributes.empty()) {
+        entry.snapshot.viewMask |= InspectViewMask::Container;
+    }
+
+    entry.rawBytes.resize(rawBytes.size());
+    if (!rawBytes.empty()) {
+        keel::mem_copy(entry.rawBytes.data(), rawBytes.data(), rawBytes.size());
+    }
+    entry.snapshot.binary.totalBytes = keel::as<keel::u64>(rawBytes.size());
+    entry.snapshot.binary.mimeType = keel::String::from("application/octet-stream");
+    entry.snapshot.subtitle = FormatHumanBytes(entry.snapshot.binary.totalBytes);
+    CloneAttributesInto(attributes, entry.snapshot.attributes);
+    ++m_impl->generation;
+}
+
+keel::String InMemoryInspectSource::GetStoredText(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path
+) const {
+    const keel::String key = FormatInspectPathKey(rootUri, path);
+    const auto* entry = m_impl ? m_impl->Find(key.as_ref()) : nullptr;
+    return entry ? entry->textUtf8.clone() : keel::String{};
 }
 
 keel::u64 InMemoryInspectSource::Generation() const noexcept {
@@ -618,7 +1055,6 @@ bool InMemoryInspectSource::QueryTensorStats(
         return true;
     }
 
-    // Cap scan at 262,144 elements so stats never stall huge slices.
     const keel::u64 rowLimit = maxRows > 1024u ? 1024u : maxRows;
     const keel::u64 colLimit = maxCols > 256u ? 256u : maxCols;
     InspectTensorTile tile{};
@@ -713,7 +1149,7 @@ bool InMemoryInspectSource::QuerySignalWindow(
         return true;
     }
 
-    if (!entry->tensorColMajor.empty() && entry->snapshot.canViewAsSignal) {
+    if (!entry->tensorColMajor.empty() && entry->snapshot.CanViewAs(InspectViewMask::Signal)) {
         const auto& dims = entry->snapshot.tensor.dims;
         const keel::u64 rows = dims.size() >= 1u ? dims[0] : 1u;
         const keel::u64 cols = dims.size() >= 2u ? dims[1] : 1u;
@@ -808,7 +1244,7 @@ bool InMemoryInspectSource::QueryImagePlane(
         return true;
     }
 
-    if (!entry->tensorColMajor.empty() && entry->snapshot.canViewAsImage) {
+    if (!entry->tensorColMajor.empty() && entry->snapshot.CanViewAs(InspectViewMask::Image)) {
         const keel::u32 w = img.width;
         const keel::u32 h = img.height;
         const keel::u32 chs = img.channels;
@@ -842,6 +1278,142 @@ bool InMemoryInspectSource::QueryImagePlane(
         return true;
     }
     return false;
+}
+
+bool InMemoryInspectSource::QueryFigureDocument(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::Array<guikit::plot::FigureDocument>& outFigures,
+    bool& outPending
+) {
+    outPending = false;
+    outFigures.clear();
+    const keel::String key = FormatInspectPathKey(rootUri, path);
+    const auto* entry = m_impl->Find(key.as_ref());
+    if (!entry || entry->figures.empty()) {
+        return false;
+    }
+    outFigures.reserve(entry->figures.size());
+    for (keel::usize i = 0u; i < entry->figures.size(); ++i) {
+        outFigures.push_back(CloneFigureDocument(entry->figures[i]));
+    }
+    return true;
+}
+
+bool InMemoryInspectSource::QueryTextData(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::u64 windowOffset,
+    keel::u32 maxBytes,
+    InspectTextPayload& outText,
+    bool& outPending
+) {
+    keel::discard(windowOffset);
+    keel::discard(maxBytes);
+    outPending = false;
+    const keel::String key = FormatInspectPathKey(rootUri, path);
+    const auto* entry = m_impl->Find(key.as_ref());
+    if (!entry || !entry->snapshot.CanViewAs(InspectViewMask::Text | InspectViewMask::Markdown)) {
+        return false;
+    }
+    outText = InspectTextPayload{};
+    outText.utf8Text = entry->textUtf8.clone();
+    outText.encoding = entry->snapshot.text.encoding;
+    outText.eol = entry->snapshot.text.eol;
+    outText.hasBom = entry->snapshot.text.hasBom;
+    outText.writable = entry->snapshot.text.writable;
+    outText.isWindowed = false;
+    outText.windowOffset = 0u;
+    outText.totalBytes = keel::as<keel::u64>(entry->textUtf8.size());
+    return true;
+}
+
+bool InMemoryInspectSource::CommitTextData(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::StringRef utf8Text,
+    keel::TextEncoding encoding,
+    keel::EolKind eol,
+    keel::String& outError
+) {
+    const keel::String key = FormatInspectPathKey(rootUri, path);
+    auto* entry = m_impl->FindMut(key.as_ref());
+    if (!entry) {
+        outError = keel::String::from("Node not found");
+        return false;
+    }
+    if (!entry->snapshot.text.writable) {
+        outError = keel::String::from("Target text document is read-only");
+        return false;
+    }
+    entry->textUtf8 = keel::String::from(utf8Text);
+    entry->snapshot.text.encoding = encoding;
+    entry->snapshot.text.eol = eol;
+    entry->snapshot.text.totalBytes = keel::as<keel::u64>(utf8Text.size());
+    entry->snapshot.text.lineCount = CountLinesInUtf8(utf8Text);
+    entry->snapshot.binary.totalBytes = keel::as<keel::u64>(utf8Text.size());
+    entry->snapshot.subtitle = keel::format(
+        "{} lines, {}",
+        entry->snapshot.text.lineCount,
+        FormatHumanBytes(entry->snapshot.text.totalBytes).as_ref()
+    );
+    ++m_impl->generation;
+    return true;
+}
+
+bool InMemoryInspectSource::QueryByteWindow(
+    keel::StringRef rootUri,
+    keel::ArrayRef<InspectStep> path,
+    keel::u64 offset,
+    keel::u32 length,
+    InspectByteWindow& outWindow,
+    bool& outPending
+) {
+    outPending = false;
+    const keel::String key = FormatInspectPathKey(rootUri, path);
+    const auto* entry = m_impl->Find(key.as_ref());
+    if (!entry) {
+        return false;
+    }
+
+    keel::ByteRef view{};
+    if (!entry->rawBytes.empty()) {
+        view = entry->rawBytes.as_ref();
+    } else if (!entry->textUtf8.empty()) {
+        view = keel::ByteRef(
+            reinterpret_cast<const keel::u8*>(entry->textUtf8.data()),
+            entry->textUtf8.size()
+        );
+    } else if (!entry->imagePagesU8.empty()) {
+        view = entry->imagePagesU8.as_ref();
+    } else if (!entry->tensorColMajor.empty()) {
+        view = keel::ByteRef(
+            reinterpret_cast<const keel::u8*>(entry->tensorColMajor.data()),
+            entry->tensorColMajor.size() * sizeof(keel::f64)
+        );
+    } else if (!entry->signalPlanar.empty()) {
+        view = keel::ByteRef(
+            reinterpret_cast<const keel::u8*>(entry->signalPlanar.data()),
+            entry->signalPlanar.size() * sizeof(keel::f32)
+        );
+    } else if (!entry->dicomSlicesHu.empty()) {
+        view = keel::ByteRef(
+            reinterpret_cast<const keel::u8*>(entry->dicomSlicesHu.data()),
+            entry->dicomSlicesHu.size() * sizeof(keel::f32)
+        );
+    }
+
+    outWindow = InspectByteWindow{};
+    outWindow.totalBytes = keel::as<keel::u64>(view.size());
+    outWindow.offset = offset;
+    if (offset >= outWindow.totalBytes || length == 0u) {
+        return true;
+    }
+    const keel::u64 avail = outWindow.totalBytes - offset;
+    const keel::usize take = keel::as<keel::usize>(avail < length ? avail : length);
+    outWindow.bytes.resize(take);
+    keel::mem_copy(outWindow.bytes.data(), view.data() + keel::as<keel::usize>(offset), take);
+    return true;
 }
 
 bool InMemoryInspectSource::CommitTensorCell(

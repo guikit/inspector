@@ -4,7 +4,7 @@
 #include "guikit/graphics/colormap.hpp"
 #include "guikit/inspector/inspect_source.hpp"
 #include "guikit/inspector/inspect_types.hpp"
-#include "guikit/inspector/views/tensor_inspector_view.hpp"
+#include "guikit/inspector/tensor_inspector.hpp"
 #include "guikit/signal/signal_view.hpp"
 #include "guikit/surfaces/toolbar.hpp"
 #include "keel/core.h"
@@ -14,8 +14,8 @@
 
 namespace guikit::inspector {
 
-/// Sub-mode inside `SignalInspectorView`.
-enum class SignalViewSubMode : keel::u8 {
+/// Sub-mode inside `SignalInspector`.
+enum class SignalSubMode : keel::u8 {
     Split       = 0u, ///< Synchronized Waveform + Spectrogram
     Waveform    = 1u, ///< Full-height Waveform
     Spectrogram = 2u, ///< Full-height STFT Spectrogram
@@ -24,16 +24,16 @@ enum class SignalViewSubMode : keel::u8 {
 
 /// Standalone DAW-grade Audio & Multi-Channel Signal Inspector widget.
 /// Combines `guikit::signal::SignalView` (Waveform + STFT Spectrogram), live audio preview playback
-/// (when `keel::audiodevice` is enabled), and a virtualized `/Samples` `TensorInspectorView`.
-class SignalInspectorView {
+/// (when `keel::audiodevice` is enabled), and a virtualized `/Samples` `TensorInspector`.
+class SignalInspector {
 public:
     static constexpr keel::u32 kDefaultWindowFrames = 262144u;
 
-    SignalInspectorView();
-    ~SignalInspectorView() noexcept;
+    SignalInspector();
+    ~SignalInspector() noexcept;
 
-    SignalInspectorView(const SignalInspectorView&) = delete;
-    SignalInspectorView& operator=(const SignalInspectorView&) = delete;
+    SignalInspector(const SignalInspector&) = delete;
+    SignalInspector& operator=(const SignalInspector&) = delete;
 
     void ResetForTarget() noexcept;
     void StopPlayback() noexcept;
@@ -52,8 +52,8 @@ public:
         bool showInternalToolbar = false
     );
 
-    [[nodiscard]] SignalViewSubMode SubMode() const noexcept { return m_subMode; }
-    void SetSubMode(SignalViewSubMode mode) noexcept { m_subMode = mode; }
+    [[nodiscard]] SignalSubMode SubMode() const noexcept { return m_subMode; }
+    void SetSubMode(SignalSubMode mode) noexcept { m_subMode = mode; }
 
     [[nodiscard]] keel::u32 FftSize() const noexcept { return m_fftSize; }
     void SetFftSize(keel::u32 fftSize) noexcept { m_fftSize = fftSize; }
@@ -82,8 +82,8 @@ private:
     struct AudioPlayerState;
     keel::UniquePtr<AudioPlayerState> m_player{};
 
-    SignalViewSubMode m_subMode = SignalViewSubMode::Split;
-    keel::i32 m_selectedChannel = 0; // -1 = All channels stacked, 0..N-1 = single channel
+    SignalSubMode m_subMode = SignalSubMode::Split;
+    keel::i32 m_selectedChannel = 0;
     keel::u32 m_fftSize = 1024u;
     FftWindowType m_fftWindow = FftWindowType::Hann;
     FrequencyScale m_freqScale = FrequencyScale::Linear;
@@ -99,7 +99,7 @@ private:
     keel::u64 m_syncedGen = 0u;
     InspectSignalWindow m_window{};
     bool m_hasWindow = false;
-    TensorInspectorView m_samplesGrid{};
+    TensorInspector m_samplesGrid{};
 };
 
 } // namespace guikit::inspector

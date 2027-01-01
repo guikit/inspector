@@ -4,6 +4,8 @@
 #include "guikit/views/image_view.hpp"
 #include "keel/array.h"
 #include "keel/core.h"
+#include "keel/encoding.h"
+#include "keel/filetype.h"
 #include "keel/function.h"
 #include "keel/ref.h"
 #include "keel/string.h"
@@ -12,12 +14,16 @@ namespace guikit::inspector {
 
 /// Semantic nature of an inspected node (orthogonal to container file format).
 enum class InspectNodeKind : keel::u8 {
-    Container = 0u, ///< Hierarchical group, struct, cell directory, workbook, or metadata root
+    Container = 0u, ///< Hierarchical group, archive, JSON/XML DOM, struct, cell, workbook, or metadata root
     Tensor    = 1u, ///< Scalar, vector, 2D matrix, or N-D numeric/string/char array
-    Table     = 2u, ///< Named-column tabular dataset (CSV, XLS/XLSX worksheet, dataframe/table)
+    Table     = 2u, ///< Named-column tabular dataset (CSV, TSV, XLS/XLSX worksheet, homogeneous JSON array)
     Signal    = 3u, ///< Single- or multi-channel sampled time-series / audio stream
     Image     = 4u, ///< 2D or multi-page raster/scientific image (PNG, JPEG, WebP, TIFF, BMP, GIF)
-    Dicom     = 5u  ///< Medical / industrial DICOM image or 3D multi-frame series + tag dataset
+    Dicom     = 5u, ///< Medical / industrial DICOM image or 3D multi-frame series + tag dataset
+    Figure    = 6u, ///< Scientific 2D/3D/Polar figure document (MATLAB `.fig` HG1/HG2 or live plot)
+    Text      = 7u, ///< Source code, configuration, log, or plain-text document
+    Markdown  = 8u, ///< Rich Markdown document (`.md` / `.markdown`) with Preview, Split, and Source modes
+    Binary    = 9u  ///< Raw binary stream / executable / firmware / opaque payload viewed in HexInspector
 };
 
 /// Active visual representation override chosen by the user (`View As`).
@@ -27,7 +33,68 @@ enum class InspectViewMode : keel::u8 {
     Tensor    = 2u, ///< Force virtualized numeric / string 2D grid
     Signal    = 3u, ///< Force Waveform + Spectrogram analyzer
     Image     = 4u, ///< Force 2D Image Viewer
-    Dicom     = 5u  ///< Force DICOM Radiograph + Tags workstation
+    Dicom     = 5u, ///< Force DICOM Radiograph + Tags workstation
+    Figure    = 6u, ///< Force interactive Scientific Figure canvas
+    Text      = 7u, ///< Force syntax-highlighted Code / Text editor
+    Markdown  = 8u, ///< Force Markdown Preview / Split / Source inspector
+    Hex       = 9u  ///< Force virtualized Hex & Data Interpreter inspector
+};
+
+/// Bitmask of representations supported by an `InspectNodeSnapshot`.
+enum class InspectViewMask : keel::u32 {
+    None      = 0u,
+    Container = 1u << 0u,
+    Tensor    = 1u << 1u,
+    Signal    = 1u << 2u,
+    Image     = 1u << 3u,
+    Dicom     = 1u << 4u,
+    Figure    = 1u << 5u,
+    Text      = 1u << 6u,
+    Markdown  = 1u << 7u,
+    Hex       = 1u << 8u
+};
+
+[[nodiscard]] constexpr InspectViewMask operator|(InspectViewMask a, InspectViewMask b) noexcept {
+    return static_cast<InspectViewMask>(keel::as<keel::u32>(a) | keel::as<keel::u32>(b));
+}
+
+[[nodiscard]] constexpr InspectViewMask operator&(InspectViewMask a, InspectViewMask b) noexcept {
+    return static_cast<InspectViewMask>(keel::as<keel::u32>(a) & keel::as<keel::u32>(b));
+}
+
+[[nodiscard]] constexpr InspectViewMask operator~(InspectViewMask a) noexcept {
+    return static_cast<InspectViewMask>(~keel::as<keel::u32>(a));
+}
+
+constexpr InspectViewMask& operator|=(InspectViewMask& a, InspectViewMask b) noexcept {
+    a = a | b;
+    return a;
+}
+
+constexpr InspectViewMask& operator&=(InspectViewMask& a, InspectViewMask b) noexcept {
+    a = a & b;
+    return a;
+}
+
+[[nodiscard]] constexpr bool HasInspectView(InspectViewMask mask, InspectViewMask flag) noexcept {
+    return (keel::as<keel::u32>(mask) & keel::as<keel::u32>(flag)) != 0u;
+}
+
+[[nodiscard]] constexpr keel::u32 CountInspectViews(InspectViewMask mask) noexcept {
+    keel::u32 v = keel::as<keel::u32>(mask);
+    keel::u32 c = 0u;
+    while (v != 0u) {
+        v &= (v - 1u);
+        ++c;
+    }
+    return c;
+}
+
+/// Editing policy applied to `TextInspector` and `MarkdownInspector` sessions.
+enum class InspectorEditMode : keel::u8 {
+    ReadOnly           = 0u, ///< Strictly read-only (`F3` quick view / archive entries / huge windowed files)
+    ReadOnlyToggleable = 1u, ///< Opens read-only with a toolbar toggle to unlock editing when source is writable
+    Editable           = 2u  ///< Opens directly in editable mode when source is writable (`F4` edit)
 };
 
 /// Element data type of a tensor or child node.
@@ -56,7 +123,7 @@ enum class InspectDType : keel::u8 {
 [[nodiscard]] keel::StringRef InspectDTypeName(InspectDType dt) noexcept;
 [[nodiscard]] bool InspectDTypeIsNumeric(InspectDType dt) noexcept;
 
-/// Numeric formatting mode in `TensorInspectorView`.
+/// Numeric formatting mode in `TensorInspector`.
 enum class InspectNumberFormat : keel::u8 {
     Compact = 0u,
     Fixed,
@@ -65,8 +132,8 @@ enum class InspectNumberFormat : keel::u8 {
 
 /// Kind of navigation step along an inspection path.
 enum class InspectStepKind : keel::u8 {
-    Child = 0u, ///< Named child group, dataset, variable, struct field, or worksheet
-    Index = 1u  ///< 0-based linear cell / element / struct-array index
+    Child = 0u, ///< Named child group, archive entry, JSON key, XML element, dataset, variable, field, or sheet
+    Index = 1u  ///< 0-based linear cell / element / array index
 };
 
 /// Single breadcrumb drill-in step inside a container or array.
@@ -84,17 +151,18 @@ struct InspectStep {
 [[nodiscard]] bool InspectPathsEqual(keel::ArrayRef<InspectStep> a, keel::ArrayRef<InspectStep> b) noexcept;
 [[nodiscard]] keel::String FormatInspectPathKey(keel::StringRef rootUri, keel::ArrayRef<InspectStep> path);
 [[nodiscard]] keel::String FormatDimensionsText(keel::ArrayRef<keel::u64> dims);
+[[nodiscard]] keel::String FormatHumanBytes(keel::u64 bytes);
 [[nodiscard]] keel::String FormatInspectNumber(
     keel::f64 val,
     InspectNumberFormat mode = InspectNumberFormat::Compact,
     keel::i32 precision = 4
 );
 
-/// Key-value attribute or DICOM tag `(gggg,eeee)` entry attached to a node.
+/// Key-value attribute, XML attribute, archive header, or DICOM tag `(gggg,eeee)` entry attached to a node.
 struct InspectAttribute {
     keel::String key{};       ///< Attribute name or DICOM Keyword (e.g. "PatientName", "Units")
     keel::String tagText{};   ///< Optional tag code (e.g. "(0010,0010)")
-    keel::String vrText{};    ///< Optional VR or storage class (e.g. "PN", "FLOAT64", "EXIF")
+    keel::String vrText{};    ///< Optional VR or storage class (e.g. "PN", "FLOAT64", "EXIF", "CRC32")
     keel::String valueText{}; ///< Formatted human-readable value
 
     [[nodiscard]] InspectAttribute Clone() const;
@@ -196,7 +264,7 @@ struct InspectSignalMeta {
     [[nodiscard]] InspectSignalMeta Clone() const;
 };
 
-/// Decoded planar `f32` sample window `[ch * frameCount + frame]` for `SignalInspectorView`.
+/// Decoded planar `f32` sample window `[ch * frameCount + frame]` for `SignalInspector`.
 struct InspectSignalWindow {
     keel::u64 startFrame = 0u;
     keel::u32 frameCount = 0u;
@@ -263,7 +331,59 @@ struct InspectImagePlane {
     [[nodiscard]] ImageViewData AsImageViewData() const noexcept;
 };
 
-/// Full structural snapshot of one inspected node (root file, memory root, or drilled child).
+/// Metadata for a scientific MATLAB `.fig` or in-memory figure collection node.
+struct InspectFigureMeta {
+    keel::u32 figureCount = 1u;
+    keel::u32 axesCount = 0u;
+    keel::u32 seriesCount = 0u;
+    bool has3D = false;
+    keel::String schemaLabel{};
+
+    [[nodiscard]] InspectFigureMeta Clone() const;
+};
+
+/// Metadata for a text, source-code, or Markdown document node.
+struct InspectTextMeta {
+    keel::TextEncoding encoding = keel::TextEncoding::Utf8;
+    keel::EolKind eol = keel::EolKind::Lf;
+    bool hasBom = false;
+    bool writable = false;
+    bool isWindowed = false; ///< True for huge (>32 MiB) read-only files
+    keel::u64 totalBytes = 0u;
+    keel::u64 lineCount = 0u;
+    keel::String languageHint{};
+
+    [[nodiscard]] InspectTextMeta Clone() const;
+};
+
+/// Decoded UTF-8 payload (full document or read-only window) returned by `IInspectSource::QueryTextData`.
+struct InspectTextPayload {
+    keel::String utf8Text{};
+    keel::TextEncoding encoding = keel::TextEncoding::Utf8;
+    keel::EolKind eol = keel::EolKind::Lf;
+    bool hasBom = false;
+    bool writable = false;
+    bool isWindowed = false;
+    keel::u64 windowOffset = 0u;
+    keel::u64 totalBytes = 0u;
+};
+
+/// Metadata for a raw binary / hex-viewable stream.
+struct InspectBinaryMeta {
+    keel::u64 totalBytes = 0u;
+    keel::String mimeType{};
+
+    [[nodiscard]] InspectBinaryMeta Clone() const;
+};
+
+/// Virtualized byte slice `[offset .. offset + bytes.size())` returned by `IInspectSource::QueryByteWindow`.
+struct InspectByteWindow {
+    keel::u64 offset = 0u;
+    keel::u64 totalBytes = 0u;
+    keel::Array<keel::u8> bytes{};
+};
+
+/// Full structural snapshot of one inspected node (root file, archive entry, memory root, or drilled child).
 struct InspectNodeSnapshot {
     bool ok = false;
     keel::String errorMsg{};
@@ -272,17 +392,20 @@ struct InspectNodeSnapshot {
     keel::String subtitle{};
     keel::String formatBadge{};
 
-    bool canViewAsContainer = false;
-    bool canViewAsTensor = false;
-    bool canViewAsSignal = false;
-    bool canViewAsImage = false;
-    bool canViewAsDicom = false;
+    InspectViewMask viewMask = InspectViewMask::None;
 
     keel::Array<InspectChildItem> children{};
     keel::Array<InspectAttribute> attributes{};
     InspectTensorMeta tensor{};
     InspectSignalMeta signal{};
     InspectImageMeta image{};
+    InspectFigureMeta figure{};
+    InspectTextMeta text{};
+    InspectBinaryMeta binary{};
+
+    [[nodiscard]] constexpr bool CanViewAs(InspectViewMask flag) const noexcept {
+        return HasInspectView(viewMask, flag);
+    }
 
     [[nodiscard]] InspectNodeSnapshot Clone() const;
 };
@@ -305,6 +428,7 @@ struct InspectActionContext {
     keel::f64 selectionStartSec = 0.0;
     keel::f64 selectionEndSec = 0.0;
     keel::u32 activePageOrSlice = 0u;
+    keel::u64 activeByteOffset = 0u;
 };
 
 } // namespace guikit::inspector
