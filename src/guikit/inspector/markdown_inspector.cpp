@@ -18,6 +18,10 @@ void MarkdownInspector::ResetForTarget() noexcept {
     m_ownedSession.Reset();
     m_sourceEditor.ResetForTarget();
     m_previewZoom = 1.0f;
+    m_pendingPreviewFind = false;
+    m_lastPreviewFocused = false;
+    m_lastPreviewSearchOpen = false;
+    m_preferPreviewInSplit = false;
 }
 
 void MarkdownInspector::RenderToolbarControls(
@@ -131,6 +135,10 @@ void MarkdownInspector::RenderWithSession(
     keel::String key = FormatInspectPathKey(rootUri, path);
     if (m_targetKey != key) {
         m_sourceEditor.ResetForTarget();
+        m_pendingPreviewFind = false;
+        m_lastPreviewFocused = false;
+        m_lastPreviewSearchOpen = false;
+        m_preferPreviewInSplit = false;
         m_targetKey = keel::move(key);
     }
 
@@ -174,7 +182,13 @@ void MarkdownInspector::RenderWithSession(
         return;
     }
 
-    auto renderPreviewPane = [&](bool centeredReadingColumn) {
+    auto renderPreviewPane = [&](bool centeredReadingColumn, bool captureUnfocusedFind) {
+        if (captureUnfocusedFind && !m_lastPreviewFocused && ui.ConsumeAction(KeyAction::Find)) {
+            m_pendingPreviewFind = true;
+        }
+        const bool reqSearch = m_pendingPreviewFind;
+        m_pendingPreviewFind = false;
+
         auto scroll = ScrollArea(ui, {
             .width = SizeMode::Stretch,
             .height = SizeMode::Stretch
@@ -194,11 +208,18 @@ void MarkdownInspector::RenderWithSession(
         mdOpts.showCopyButton = true;
         mdOpts.enableSelection = true;
         mdOpts.enableSearch = true;
+        mdOpts.requestOpenSearch = reqSearch;
         mdOpts.interactiveTasks = session.IsEditingEnabled();
         mdOpts.width = SizeMode::Stretch;
         mdOpts.height = SizeMode::Fit;
 
         const MarkdownResponse mdRes = Markdown(ui, session.FlatUtf8(), mdOpts);
+        m_lastPreviewFocused = mdRes.focused;
+        m_lastPreviewSearchOpen = mdRes.searchOpen;
+        if (captureUnfocusedFind && !mdRes.focused && ui.ConsumeAction(KeyAction::Find)) {
+            m_pendingPreviewFind = true;
+            ui.RequestRepaint(2);
+        }
         if (mdRes.toggledTaskIndex >= 0 && session.IsEditingEnabled()) {
             keel::discard(session.ToggleMarkdownTask(mdRes.toggledTaskIndex, mdRes.toggledTaskChecked));
         }
@@ -213,11 +234,13 @@ void MarkdownInspector::RenderWithSession(
 
     switch (m_subMode) {
         case MarkdownSubMode::Preview:
-            renderPreviewPane(true);
+            renderPreviewPane(true, true);
             break;
 
         case MarkdownSubMode::Source:
-            m_sourceEditor.RenderWithSession(ui, source, rootUri, path, meta, session, editMode, false);
+            m_lastPreviewFocused = false;
+            m_lastPreviewSearchOpen = false;
+            m_sourceEditor.RenderWithSession(ui, source, rootUri, path, meta, session, editMode, false, true);
             break;
 
         case MarkdownSubMode::Split: {
@@ -239,12 +262,33 @@ void MarkdownInspector::RenderWithSession(
             {
                 auto left = split.First();
                 keel::discard(left);
-                m_sourceEditor.RenderWithSession(ui, source, rootUri, path, meta, session, editMode, false);
+                m_sourceEditor.RenderWithSession(ui, source, rootUri, path, meta, session, editMode, false, false);
             }
             {
                 auto right = split.Second();
                 keel::discard(right);
-                renderPreviewPane(false);
+                renderPreviewPane(false, false);
+            }
+            if (m_lastPreviewFocused) {
+                m_preferPreviewInSplit = true;
+            } else if (m_sourceEditor.LastEditorFocused()) {
+                m_preferPreviewInSplit = false;
+            }
+            if (ui.ConsumeAction(KeyAction::Find)) {
+                if (m_preferPreviewInSplit) {
+                    m_pendingPreviewFind = true;
+                } else {
+                    m_sourceEditor.Controller().OpenFind();
+                }
+                ui.RequestRepaint(2);
+            } else if (!m_preferPreviewInSplit) {
+                if (session.IsEditingEnabled() && ui.ConsumeAction(KeyAction::Replace)) {
+                    m_sourceEditor.Controller().OpenReplace();
+                    ui.RequestRepaint(2);
+                } else if (ui.ConsumeAction(KeyAction::GoToLine)) {
+                    m_sourceEditor.Controller().OpenGoToLine();
+                    ui.RequestRepaint(2);
+                }
             }
             break;
         }

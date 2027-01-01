@@ -45,7 +45,8 @@ public:
         const InspectTextMeta& meta,
         InspectTextSession& session,
         InspectorEditMode editMode = InspectorEditMode::ReadOnlyToggleable,
-        bool showInternalToolbar = false
+        bool showInternalToolbar = false,
+        bool captureUnfocusedShortcuts = true
     );
 
     /// Standalone render overload managing its own internal `InspectTextSession`.
@@ -75,6 +76,8 @@ public:
     void SetCodeFolding(bool enabled) noexcept { m_codeFolding = enabled; }
 
     [[nodiscard]] InspectTextSession& OwnedSession() noexcept { return m_ownedSession; }
+    [[nodiscard]] bool LastEditorFocused() const noexcept { return m_lastEditorFocused; }
+    [[nodiscard]] bool LastSearchOpen() const noexcept { return m_lastSearchOpen; }
 
 private:
     InspectTextSession m_ownedSession{};
@@ -85,6 +88,8 @@ private:
     bool m_showMinimap = false;
     bool m_showWhitespace = false;
     bool m_codeFolding = true;
+    bool m_lastEditorFocused = false;
+    bool m_lastSearchOpen = false;
 };
 
 } // namespace guikit::inspector

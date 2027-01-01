@@ -52,6 +52,7 @@ keel::i32 CompareAsciiCaseInsensitive(keel::StringRef a, keel::StringRef b) noex
 void ContainerInspector::ResetForTarget() noexcept {
     m_selectedItemRow = -1;
     m_selectedAttrRow = -1;
+    m_pendingFilterFocus = false;
     m_filterQuery.clear();
 }
 
@@ -88,10 +89,21 @@ void ContainerInspector::Render(
         effTab = ContainerInspectorTab::Nodes;
     }
 
+    const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+    const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
+    const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+    if (persistentFind) {
+        m_filterOpen = true;
+    }
+    if (ui.ConsumeAction(KeyAction::Find)) {
+        m_filterOpen = true;
+        m_pendingFilterFocus = true;
+    }
+
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
     keel::discard(root);
 
-    {
+    if (showInternalToolbar && hasNodes && hasMeta) {
         auto topBar = Row(ui, {
             .gap = 8.0f,
             .padding = Padding::Symmetric(10.0f, 6.0f),
@@ -101,37 +113,112 @@ void ContainerInspector::Render(
         });
         keel::discard(topBar);
 
-        if (showInternalToolbar && hasNodes && hasMeta) {
-            constexpr keel::StringRef kTabLabels[2] = {"Nodes", "Meta"};
-            keel::i32 activeIdx = (effTab == ContainerInspectorTab::Meta) ? 1 : 0;
-            if (Select(
-                    ui,
-                    activeIdx,
-                    keel::ArrayRef<keel::StringRef>(kTabLabels, 2u),
-                    SelectOptions{
-                        .size = UiSize::Sm,
-                        .width = AxisSize::Fixed(104.0f)
-                    }
-                ).changed) {
-                m_tab = (activeIdx == 1) ? ContainerInspectorTab::Meta : ContainerInspectorTab::Nodes;
-                effTab = m_tab;
+        constexpr keel::StringRef kTabLabels[2] = {"Nodes", "Meta"};
+        keel::i32 activeIdx = (effTab == ContainerInspectorTab::Meta) ? 1 : 0;
+        if (Select(
+                ui,
+                activeIdx,
+                keel::ArrayRef<keel::StringRef>(kTabLabels, 2u),
+                SelectOptions{
+                    .size = UiSize::Sm,
+                    .width = AxisSize::Fixed(104.0f)
+                }
+            ).changed) {
+            m_tab = (activeIdx == 1) ? ContainerInspectorTab::Meta : ContainerInspectorTab::Nodes;
+            effTab = m_tab;
+        }
+    }
+
+    auto countFiltered = [&](keel::StringRef q, keel::usize& outTotal) -> keel::usize {
+        if (effTab == ContainerInspectorTab::Items) {
+            outTotal = snapshot.children.size();
+            if (q.empty()) return outTotal;
+            keel::usize n = 0u;
+            for (keel::usize i = 0u; i < snapshot.children.size(); ++i) {
+                const auto& it = snapshot.children[i];
+                if (ContainsCaseInsensitive(it.name.as_ref(), q) ||
+                    ContainsCaseInsensitive(it.typeLabel.as_ref(), q) ||
+                    ContainsCaseInsensitive(it.preview.as_ref(), q)) {
+                    ++n;
+                }
+            }
+            return n;
+        }
+        outTotal = snapshot.attributes.size();
+        if (q.empty()) return outTotal;
+        keel::usize n = 0u;
+        for (keel::usize i = 0u; i < snapshot.attributes.size(); ++i) {
+            const auto& attr = snapshot.attributes[i];
+            if (ContainsCaseInsensitive(attr.key.as_ref(), q) ||
+                ContainsCaseInsensitive(attr.tagText.as_ref(), q) ||
+                ContainsCaseInsensitive(attr.valueText.as_ref(), q)) {
+                ++n;
             }
         }
+        return n;
+    };
 
-        InputField(ui, m_filterQuery, {
+    auto renderFilterBar = [&]() {
+        if (!m_filterOpen) {
+            return;
+        }
+        const bool reqFocus = m_pendingFilterFocus;
+        m_pendingFilterFocus = false;
+
+        auto evalStatus = [&](bool /*qChanged*/, keel::i32 /*clickedToggle*/) -> FindBarStatus {
+            const keel::StringRef q = m_filterQuery.as_ref().trim();
+            keel::usize totalN = 0u;
+            const keel::usize matchN = countFiltered(q, totalN);
+            const UiVariant v = (!q.empty() && matchN == 0u) ? UiVariant::Danger : UiVariant::Secondary;
+            return FindBarStatus{
+                .text = ui.Format("{}/{}", matchN, totalN),
+                .variant = v
+            };
+        };
+
+        const FindBarResult fb = FindBar(ui, m_filterQuery, {
+            .mode = effFindMode,
+            .inFlowContainer = !isOverlayMode,
+            .showNavButtons = false,
+            .stretchInputInBar = true,
             .placeholder = effTab == ContainerInspectorTab::Nodes
                 ? "Filter nodes by name, type, or preview..."
                 : "Filter metadata / tags...",
-            .prefix = Icon::Search(),
-            .blurOnSubmit = false,
-            .showPlaceholderWhenFocused = true,
-            .clearable = true,
-            .size = UiSize::Sm,
-            .width = SizeMode::Stretch
+            .evaluateStatus = evalStatus,
+            .statusWidthDp = 64.0f,
+            .requestFocus = reqFocus,
+            .hostMargin = Padding(8.0f, 34.0f, 16.0f, 8.0f),
+            .size = UiSize::Xs
         });
+
+        if (persistentFind) {
+            if (fb.blurRequested) {
+                ui.RequestFocus(Id::Null());
+            }
+        } else if (fb.closeRequested || ui.ConsumeAction(KeyAction::Cancel)) {
+            m_filterOpen = false;
+            m_filterQuery.clear();
+            FindBarResult fbMut = fb;
+            fbMut.DetachFromParent();
+            ui.RequestFocus(Id::Null());
+            ui.RequestRepaint(2);
+        }
+    };
+
+    if (!isOverlayMode) {
+        renderFilterBar();
     }
 
-    const keel::StringRef query = m_filterQuery.as_ref().trim();
+    auto tableHost = Box(ui, {
+        .direction = FlexDirection::Column,
+        .gap = 0.0f,
+        .width = SizeMode::Stretch,
+        .height = SizeMode::Stretch,
+        .clipChildren = true
+    });
+    keel::discard(tableHost);
+
+    const keel::StringRef query = m_filterOpen ? m_filterQuery.as_ref().trim() : keel::StringRef{};
 
     if (effTab == ContainerInspectorTab::Items) {
         keel::Array<keel::usize> indices{};
@@ -221,6 +308,9 @@ void ContainerInspector::Render(
                 onDrill(selItem.step);
             }
         }
+        if (isOverlayMode) {
+            renderFilterBar();
+        }
         return;
     }
 
@@ -290,6 +380,10 @@ void ContainerInspector::Render(
                 ui.SetClipboardText(a.valueText.as_ref());
             }
         }
+    }
+
+    if (isOverlayMode) {
+        renderFilterBar();
     }
 }
 

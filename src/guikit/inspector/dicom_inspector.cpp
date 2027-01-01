@@ -34,6 +34,8 @@ void DicomInspector::ResetForTarget() noexcept {
     m_imgParams = ImageViewParams{};
     m_sliceIndex = 0u;
     m_windowInitializedForTarget = false;
+    m_pendingTagFilterFocus = false;
+    m_tagFilter.clear();
     m_loadedSlice = 0xFFFFFFFFu;
     m_plane = InspectImagePlane{};
     m_hasPlane = false;
@@ -243,30 +245,90 @@ void DicomInspector::Render(
     };
 
     auto renderTagsDrawer = [&]() {
+        const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+        const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
+        const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+        if (persistentFind) {
+            m_tagFilterOpen = true;
+        }
+        if (ui.ConsumeAction(KeyAction::Find)) {
+            m_tagFilterOpen = true;
+            m_pendingTagFilterFocus = true;
+        }
+
         auto col = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
         keel::discard(col);
 
-        {
-            auto searchBar = Row(ui, {
-                .gap = 6.0f,
-                .padding = Padding::Symmetric(8.0f, 5.0f),
-                .align = Alignment::Center,
-                .width = SizeMode::Stretch,
-                .height = SizeMode::Fit
+        auto renderTagFilterBar = [&]() {
+            if (!m_tagFilterOpen) {
+                return;
+            }
+            const bool reqFocus = m_pendingTagFilterFocus;
+            m_pendingTagFilterFocus = false;
+
+            auto evalStatus = [&](bool /*qChanged*/, keel::i32 /*clickedToggle*/) -> FindBarStatus {
+                const keel::StringRef qNow = m_tagFilter.as_ref().trim();
+                keel::usize matchN = 0u;
+                if (qNow.empty()) {
+                    matchN = dicomTags.size();
+                } else {
+                    for (keel::usize i = 0u; i < dicomTags.size(); ++i) {
+                        const auto& t = dicomTags[i];
+                        if (DicomContains(t.tagText.as_ref(), qNow) ||
+                            DicomContains(t.key.as_ref(), qNow) ||
+                            DicomContains(t.valueText.as_ref(), qNow)) {
+                            ++matchN;
+                        }
+                    }
+                }
+                const UiVariant v = (!qNow.empty() && matchN == 0u) ? UiVariant::Danger : UiVariant::Secondary;
+                return FindBarStatus{
+                    .text = ui.Format("{}/{}", matchN, dicomTags.size()),
+                    .variant = v
+                };
+            };
+
+            const FindBarResult fb = FindBar(ui, m_tagFilter, {
+                .mode = effFindMode,
+                .inFlowContainer = !isOverlayMode,
+                .showNavButtons = false,
+                .stretchInputInBar = true,
+                .placeholder = "Filter tag (0028,1050), keyword, or value...",
+                .evaluateStatus = evalStatus,
+                .statusWidthDp = 64.0f,
+                .requestFocus = reqFocus,
+                .hostMargin = Padding(8.0f, 34.0f, 16.0f, 8.0f),
+                .size = UiSize::Xs
             });
-            keel::discard(searchBar);
-            InputField(ui, m_tagFilter, {
-                .placeholder = "Search tag (0028,1050), keyword, or value...",
-                .prefix = Icon::Search(),
-                .blurOnSubmit = false,
-                .showPlaceholderWhenFocused = true,
-                .clearable = true,
-                .size = UiSize::Sm,
-                .width = SizeMode::Stretch
-            });
+
+            if (persistentFind) {
+                if (fb.blurRequested) {
+                    ui.RequestFocus(Id::Null());
+                }
+            } else if (fb.closeRequested || ui.ConsumeAction(KeyAction::Cancel)) {
+                m_tagFilterOpen = false;
+                m_tagFilter.clear();
+                FindBarResult fbMut = fb;
+                fbMut.DetachFromParent();
+                ui.RequestFocus(Id::Null());
+                ui.RequestRepaint(2);
+            }
+        };
+
+        if (!isOverlayMode) {
+            renderTagFilterBar();
         }
 
-        const keel::StringRef q = m_tagFilter.as_ref().trim();
+        auto tableHost = Box(ui, {
+            .direction = FlexDirection::Column,
+            .gap = 0.0f,
+            .width = SizeMode::Stretch,
+            .height = SizeMode::Stretch,
+            .clipChildren = true
+        });
+        keel::discard(tableHost);
+
+        const keel::StringRef q = m_tagFilterOpen ? m_tagFilter.as_ref().trim() : keel::StringRef{};
         keel::Array<keel::usize> filtered{};
         filtered.reserve(dicomTags.size());
         for (keel::usize i = 0u; i < dicomTags.size(); ++i) {
@@ -303,6 +365,10 @@ void DicomInspector::Render(
             if (row.DoubleClicked()) {
                 ui.SetClipboardText(t.valueText.as_ref());
             }
+        }
+
+        if (isOverlayMode) {
+            renderTagFilterBar();
         }
     };
 

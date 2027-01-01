@@ -59,6 +59,18 @@ public:
         bool forward = true
     );
     void CancelSearch() noexcept;
+    void OpenFind() noexcept {
+        m_searchOpen = true;
+        m_gotoOpen = false;
+        m_pendingFindFocus = true;
+    }
+    void OpenGoToOffset() noexcept {
+        m_gotoOpen = true;
+        m_searchOpen = false;
+        m_pendingGotoFocus = true;
+    }
+    [[nodiscard]] bool IsSearchOpen() const noexcept { return m_searchOpen; }
+    [[nodiscard]] bool IsGoToOpen() const noexcept { return m_gotoOpen; }
 
     [[nodiscard]] bool IsSearching() const noexcept { return m_activeSearch.active; }
     [[nodiscard]] keel::StringRef SearchStatus() const noexcept { return m_searchStatus.as_ref(); }
@@ -129,8 +141,10 @@ private:
     keel::f32 m_splitRatio = 0.68f;
 
     bool m_gotoOpen = false;
+    bool m_pendingGotoFocus = false;
     keel::String m_gotoInput{};
     bool m_searchOpen = false;
+    bool m_pendingFindFocus = false;
     HexSearchMode m_searchMode = HexSearchMode::Hex;
     keel::String m_searchInput{};
     keel::String m_searchStatus{};

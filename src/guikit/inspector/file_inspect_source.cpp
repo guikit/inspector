@@ -51,6 +51,49 @@ keel::String UpperBadge(keel::StringRef s) {
     return out;
 }
 
+keel::String BuildSingleLineTextPreview(keel::StringRef utf8, keel::usize maxBytes) {
+    keel::String out{};
+    const keel::StringRef trimmed = utf8.trim();
+    if (trimmed.empty()) {
+        return out;
+    }
+    out.reserve(maxBytes + 4u);
+    bool prevSpace = false;
+    bool truncated = false;
+    for (keel::usize i = 0u; i < trimmed.size(); ++i) {
+        const char ch = trimmed[i];
+        const bool isWs = (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ');
+        if (isWs) {
+            if (!prevSpace && !out.empty()) {
+                if (out.size() + 1u > maxBytes) {
+                    truncated = true;
+                    break;
+                }
+                out.push_back(' ');
+                prevSpace = true;
+            }
+            continue;
+        }
+        prevSpace = false;
+        if (out.size() + 1u > maxBytes) {
+            truncated = true;
+            break;
+        }
+        out.push_back(ch);
+    }
+    // Step back across trailing incomplete UTF-8 continuation/lead bytes if truncated mid-codepoint
+    if (truncated && !out.empty()) {
+        while (!out.empty() && (keel::as<keel::u8>(out.back()) & 0xC0u) == 0x80u) {
+            out.pop_back();
+        }
+        if (!out.empty() && (keel::as<keel::u8>(out.back()) & 0x80u) != 0u) {
+            out.pop_back();
+        }
+        out.append("...");
+    }
+    return out;
+}
+
 void PushAttr(
     keel::Array<InspectAttribute>& attrs,
     keel::StringRef key,
@@ -640,8 +683,71 @@ struct FileInspectSource::Impl {
         return InsertOrGetTarget(keel::move(t));
     }
 
-    /// Resolves `(rootUri, path)` across zero or more nested `.zip` / `.tar*` / `.7z` archives
-    /// without holding `cacheMutex` during any disk I/O or decompression!
+    /// Initializes an in-memory virtual string target (from a drilled table/tensor cell or scalar string dataset),
+    /// promoting valid embedded XML or JSON to structured DOM + Text while keeping `Text` as the default representation.
+    void OpenVirtualStringTargetPayload(
+        detail::LoadedTarget& nt,
+        const VirtualFileReader& vr
+    ) {
+        nt.totalByteSize = keel::as<keel::u64>(nt.inMemoryBytes.size());
+        nt.preferTextDefaultKind = true;
+        const keel::StringRef raw(
+            reinterpret_cast<const char*>(nt.inMemoryBytes.data()),
+            nt.inMemoryBytes.size()
+        );
+        const keel::StringRef trimmed = raw.trim_left();
+        if (trimmed.size() >= 2u && trimmed[0] == '<') {
+            const char c1 = trimmed[1];
+            const bool xmlLead = (c1 == '?' || c1 == '!' ||
+                                  (c1 >= 'A' && c1 <= 'Z') ||
+                                  (c1 >= 'a' && c1 <= 'z'));
+            if (xmlLead) {
+                nt.kind = detail::DetectedFormat::Xml;
+                if (detail::OpenXmlTarget(nt, vr) && nt.ok && nt.xmlParsed) {
+                    nt.typeInfo.badge = "XML";
+                    return;
+                }
+            }
+        } else if (!trimmed.empty() && (trimmed[0] == '{' || trimmed[0] == '[')) {
+            nt.kind = detail::DetectedFormat::Json;
+            if (detail::OpenJsonTarget(nt, vr) && nt.ok && nt.jsonParsed) {
+                nt.typeInfo.badge = "JSON";
+                return;
+            }
+        }
+        nt.kind = detail::DetectedFormat::Text;
+        keel::discard(detail::OpenTextOrMarkdownTarget(nt, false, vr));
+        nt.ok = true;
+    }
+
+    static bool ReadSingleStringCellLocked(
+        detail::LoadedTarget& t,
+        keel::ArrayRef<InspectStep> tensorSubPath,
+        keel::ArrayRef<keel::u64> coords,
+        keel::String& outCellUtf8
+    ) {
+        outCellUtf8.clear();
+        InspectSliceSpec slice{};
+        slice.rowDim = 0u;
+        slice.colDim = 1u;
+        for (keel::usize i = 0u; i < coords.size(); ++i) {
+            slice.fixedIndices.push_back(coords[i]);
+        }
+        const keel::u64 r = !coords.empty() ? coords[0] : 0u;
+        const keel::u64 c = coords.size() >= 2u ? coords[1] : 0u;
+        InspectTensorTile tile{};
+        if (!ComputeTensorTileOnTargetLocked(t, tensorSubPath, slice, r, c, 1u, 1u, 1u, tile)) {
+            return false;
+        }
+        if (!tile.hasStrings || tile.stringValues.empty()) {
+            return false;
+        }
+        outCellUtf8 = tile.stringValues[0].clone();
+        return true;
+    }
+
+    /// Resolves `(rootUri, path)` across nested `.zip` / `.tar*` / `.7z` archives, scalar HDF5/MAT string
+    /// datasets, and `InspectStepKind::Cell` string-cell drill-ins without holding `cacheMutex` during I/O!
     keel::Arc<detail::LoadedTarget> ResolveTargetUnlocked(
         keel::StringRef rootUri,
         keel::ArrayRef<InspectStep> path,
@@ -657,58 +763,195 @@ struct FileInspectSource::Impl {
             return cur;
         }
 
-#if defined(GUIKIT_INSPECTOR_HAS_ARCHIVE)
         keel::usize depthGuard = 0u;
-        while (cur->kind == detail::DetectedFormat::Archive && !outSubPath.empty() && depthGuard < 8u) {
-            keel::usize consumed = 0u;
-            keel::usize entryIdx = 0u;
-            keel::String entryPath{};
-            {
-                keel::LockGuard ioLock(cur->ioMutex);
-                if (!detail::MatchArchiveFileEntryPrefix(*cur, outSubPath, consumed, entryIdx, entryPath)) {
-                    break; // `outSubPath` refers to a folder inside `cur` archive!
-                }
-            }
-
-            const keel::String childCacheKey = keel::format("{}::{}", cur->cacheKey.as_ref(), entryPath.as_ref());
-            keel::Arc<detail::LoadedTarget> child{};
-            {
-                keel::LockGuard lock(cacheMutex);
-                child = FindCachedTargetLocked(childCacheKey.as_ref());
-            }
-            if (!child) {
-                keel::Array<keel::u8> extractedBytes{};
+        while (!outSubPath.empty() && depthGuard < 8u) {
+#if defined(GUIKIT_INSPECTOR_HAS_ARCHIVE)
+            if (cur->kind == detail::DetectedFormat::Archive) {
+                keel::usize consumed = 0u;
+                keel::usize entryIdx = 0u;
+                keel::String entryPath{};
+                bool matchedArchiveEntry = false;
                 {
                     keel::LockGuard ioLock(cur->ioMutex);
-                    auto extRes = cur->archiveReader.extract(entryIdx);
-                    if (!extRes) {
-                        outError = keel::format("Failed to extract archive entry '{}'", entryPath.as_ref());
-                        return {};
-                    }
-                    extractedBytes = keel::move(extRes.value());
+                    matchedArchiveEntry = detail::MatchArchiveFileEntryPrefix(
+                        *cur, outSubPath, consumed, entryIdx, entryPath
+                    );
+                }
+                if (!matchedArchiveEntry) {
+                    break; // `outSubPath` refers to a folder inside `cur` archive
                 }
 
-                auto nt = keel::make_arc<detail::LoadedTarget>();
-                nt->cacheKey = childCacheKey.clone();
-                const keel::StringRef base = keel::path_basename(entryPath.as_ref());
-                nt->displayName = keel::String::from(base.empty() ? entryPath.as_ref() : base);
-                nt->isDiskFile = false;
-                nt->inMemoryBytes = keel::move(extractedBytes);
-                nt->hasFullBytesInMemory = true;
-                nt->totalByteSize = keel::as<keel::u64>(nt->inMemoryBytes.size());
-                OpenTargetPayload(*nt, vr);
-                child = InsertOrGetTarget(keel::move(nt), cur.get());
+                const keel::String childCacheKey = keel::format("{}::{}", cur->cacheKey.as_ref(), entryPath.as_ref());
+                keel::Arc<detail::LoadedTarget> child{};
+                {
+                    keel::LockGuard lock(cacheMutex);
+                    child = FindCachedTargetLocked(childCacheKey.as_ref());
+                }
+                if (!child) {
+                    keel::Array<keel::u8> extractedBytes{};
+                    {
+                        keel::LockGuard ioLock(cur->ioMutex);
+                        auto extRes = cur->archiveReader.extract(entryIdx);
+                        if (!extRes) {
+                            outError = keel::format("Failed to extract archive entry '{}'", entryPath.as_ref());
+                            return {};
+                        }
+                        extractedBytes = keel::move(extRes.value());
+                    }
+
+                    auto nt = keel::make_arc<detail::LoadedTarget>();
+                    nt->cacheKey = childCacheKey.clone();
+                    const keel::StringRef base = keel::path_basename(entryPath.as_ref());
+                    nt->displayName = keel::String::from(base.empty() ? entryPath.as_ref() : base);
+                    nt->isDiskFile = false;
+                    nt->inMemoryBytes = keel::move(extractedBytes);
+                    nt->hasFullBytesInMemory = true;
+                    nt->totalByteSize = keel::as<keel::u64>(nt->inMemoryBytes.size());
+                    OpenTargetPayload(*nt, vr);
+                    child = InsertOrGetTarget(keel::move(nt), cur.get());
+                }
+
+                cur = keel::move(child);
+                outSubPath = outSubPath.slice(consumed, outSubPath.size() - consumed);
+                if (!cur->ok) {
+                    outError = cur->errorMsg.clone();
+                    return cur;
+                }
+                ++depthGuard;
+                continue;
+            }
+#endif
+
+            // Check for `InspectStepKind::Cell` drill-in before or after scalar string promotion
+            keel::usize cellStepPos = keel::kInvalidIndex;
+            for (keel::usize i = 0u; i < outSubPath.size(); ++i) {
+                if (outSubPath[i].kind == InspectStepKind::Cell) {
+                    cellStepPos = i;
+                    break;
+                }
             }
 
-            cur = keel::move(child);
-            outSubPath = outSubPath.slice(consumed, outSubPath.size() - consumed);
-            if (!cur->ok) {
-                outError = cur->errorMsg.clone();
-                return cur;
+            if (cur->kind == detail::DetectedFormat::Hdf5 ||
+                cur->kind == detail::DetectedFormat::Mat ||
+                cur->kind == detail::DetectedFormat::Fig) {
+                const keel::ArrayRef<InspectStep> prefixForScalar = (cellStepPos != keel::kInvalidIndex)
+                    ? outSubPath.slice(0u, cellStepPos)
+                    : outSubPath;
+                if (!prefixForScalar.empty()) {
+                    keel::usize scalarConsumed = 0u;
+                    keel::String scalarName{};
+                    keel::String scalarUtf8{};
+                    keel::Array<InspectAttribute> scalarAttrs{};
+                    bool matchedScalar = false;
+                    {
+                        keel::LockGuard ioLock(cur->ioMutex);
+                        if (cur->kind == detail::DetectedFormat::Hdf5) {
+                            matchedScalar = detail::MatchHdf5ScalarStringPrefix(
+                                *cur, prefixForScalar, scalarConsumed, scalarName, scalarUtf8, scalarAttrs
+                            );
+                        } else {
+                            matchedScalar = detail::MatchMatScalarStringPrefix(
+                                *cur, prefixForScalar, scalarConsumed, scalarName, scalarUtf8
+                            );
+                        }
+                    }
+                    if (matchedScalar && scalarConsumed > 0u) {
+                        const keel::String subKey = FormatInspectPathKey(
+                            "", outSubPath.slice(0u, scalarConsumed)
+                        );
+                        const keel::String childCacheKey = keel::format(
+                            "{}::scalar{}", cur->cacheKey.as_ref(), subKey.as_ref()
+                        );
+                        keel::Arc<detail::LoadedTarget> child{};
+                        {
+                            keel::LockGuard lock(cacheMutex);
+                            child = FindCachedTargetLocked(childCacheKey.as_ref());
+                        }
+                        if (!child) {
+                            auto nt = keel::make_arc<detail::LoadedTarget>();
+                            nt->cacheKey = childCacheKey.clone();
+                            nt->displayName = scalarName.empty()
+                                ? keel::String::from("String")
+                                : keel::move(scalarName);
+                            nt->isDiskFile = false;
+                            nt->inMemoryBytes.resize(scalarUtf8.size());
+                            if (!scalarUtf8.empty()) {
+                                keel::mem_copy(
+                                    nt->inMemoryBytes.data(),
+                                    reinterpret_cast<const keel::u8*>(scalarUtf8.data()),
+                                    scalarUtf8.size()
+                                );
+                            }
+                            nt->hasFullBytesInMemory = true;
+                            nt->inheritedAttrs = keel::move(scalarAttrs);
+                            OpenVirtualStringTargetPayload(*nt, vr);
+                            child = InsertOrGetTarget(keel::move(nt), cur.get());
+                        }
+                        cur = keel::move(child);
+                        outSubPath = outSubPath.slice(scalarConsumed, outSubPath.size() - scalarConsumed);
+                        if (!cur->ok) {
+                            outError = cur->errorMsg.clone();
+                            return cur;
+                        }
+                        ++depthGuard;
+                        continue;
+                    }
+                }
             }
-            ++depthGuard;
+
+            if (cellStepPos != keel::kInvalidIndex) {
+                const keel::ArrayRef<InspectStep> tensorPath = outSubPath.slice(0u, cellStepPos);
+                const InspectStep& cellStep = outSubPath[cellStepPos];
+                const keel::String subKey = FormatInspectPathKey("", outSubPath.slice(0u, cellStepPos + 1u));
+                const keel::String childCacheKey = keel::format(
+                    "{}::cell{}", cur->cacheKey.as_ref(), subKey.as_ref()
+                );
+                keel::Arc<detail::LoadedTarget> child{};
+                {
+                    keel::LockGuard lock(cacheMutex);
+                    child = FindCachedTargetLocked(childCacheKey.as_ref());
+                }
+                if (!child) {
+                    keel::String cellUtf8{};
+                    bool okCell = false;
+                    {
+                        keel::LockGuard ioLock(cur->ioMutex);
+                        okCell = ReadSingleStringCellLocked(*cur, tensorPath, cellStep.coords.as_ref(), cellUtf8);
+                    }
+                    if (!okCell) {
+                        outError = keel::String::from("Target cell does not contain string data");
+                        return {};
+                    }
+                    auto nt = keel::make_arc<detail::LoadedTarget>();
+                    nt->cacheKey = childCacheKey.clone();
+                    nt->displayName = !cellStep.name.empty()
+                        ? cellStep.name.clone()
+                        : keel::String::from("Cell");
+                    nt->isDiskFile = false;
+                    nt->inMemoryBytes.resize(cellUtf8.size());
+                    if (!cellUtf8.empty()) {
+                        keel::mem_copy(
+                            nt->inMemoryBytes.data(),
+                            reinterpret_cast<const keel::u8*>(cellUtf8.data()),
+                            cellUtf8.size()
+                        );
+                    }
+                    nt->hasFullBytesInMemory = true;
+                    OpenVirtualStringTargetPayload(*nt, vr);
+                    child = InsertOrGetTarget(keel::move(nt), cur.get());
+                }
+                cur = keel::move(child);
+                outSubPath = outSubPath.slice(cellStepPos + 1u, outSubPath.size() - (cellStepPos + 1u));
+                if (!cur->ok) {
+                    outError = cur->errorMsg.clone();
+                    return cur;
+                }
+                ++depthGuard;
+                continue;
+            }
+
+            break;
         }
-#endif
         return cur;
     }
 
@@ -754,35 +997,56 @@ struct FileInspectSource::Impl {
             return snap;
         }
 
+        InspectNodeSnapshot snap{};
         switch (t->kind) {
             case detail::DetectedFormat::Archive:
-                return detail::ComputeArchiveNode(*t, subPath);
+                snap = detail::ComputeArchiveNode(*t, subPath);
+                break;
             case detail::DetectedFormat::Fig:
-                return detail::ComputeFigNode(*t, subPath);
+                snap = detail::ComputeFigNode(*t, subPath);
+                break;
             case detail::DetectedFormat::Mat:
-                return detail::ComputeMatNode(*t, subPath);
+                snap = detail::ComputeMatNode(*t, subPath);
+                break;
             case detail::DetectedFormat::Hdf5:
-                return detail::ComputeHdf5Node(*t, subPath);
+                snap = detail::ComputeHdf5Node(*t, subPath);
+                break;
             case detail::DetectedFormat::Json:
-                return detail::ComputeJsonNode(*t, subPath);
+                snap = detail::ComputeJsonNode(*t, subPath);
+                break;
             case detail::DetectedFormat::Xml:
-                return detail::ComputeXmlNode(*t, subPath);
+                snap = detail::ComputeXmlNode(*t, subPath);
+                break;
             case detail::DetectedFormat::Audio:
-                return detail::ComputeAudioNode(*t);
+                snap = detail::ComputeAudioNode(*t);
+                break;
             case detail::DetectedFormat::Image:
-                return detail::ComputeImageNode(*t);
+                snap = detail::ComputeImageNode(*t);
+                break;
             case detail::DetectedFormat::Dicom:
-                return detail::ComputeDicomNode(*t);
+                snap = detail::ComputeDicomNode(*t);
+                break;
             case detail::DetectedFormat::Markdown:
-                return detail::ComputeTextOrMarkdownNode(*t, true);
+                snap = detail::ComputeTextOrMarkdownNode(*t, true);
+                break;
             case detail::DetectedFormat::Text:
-                return detail::ComputeTextOrMarkdownNode(*t, false);
+                snap = detail::ComputeTextOrMarkdownNode(*t, false);
+                break;
             case detail::DetectedFormat::Binary:
             case detail::DetectedFormat::Csv:
             case detail::DetectedFormat::Xls:
-                return detail::ComputeBinaryNode(*t);
+                snap = detail::ComputeBinaryNode(*t);
+                break;
         }
-        return detail::ComputeBinaryNode(*t);
+        if (t->preferTextDefaultKind && subPath.empty() && snap.ok) {
+            for (keel::usize i = 0u; i < t->inheritedAttrs.size(); ++i) {
+                snap.attributes.push_back(t->inheritedAttrs[i].Clone());
+            }
+            if (snap.CanViewAs(InspectViewMask::Text)) {
+                snap.kind = InspectNodeKind::Text;
+            }
+        }
+        return snap;
     }
 
     static bool ComputeImagePlaneOnTargetLocked(

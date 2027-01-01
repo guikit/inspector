@@ -131,6 +131,8 @@ keel::String BuildDisplayPathText(keel::StringRef rootUri, keel::ArrayRef<Inspec
         if (path[i].kind == InspectStepKind::Child) {
             out.push_back('/');
             out.append(path[i].name.as_ref());
+        } else if (path[i].kind == InspectStepKind::Cell && !path[i].name.empty()) {
+            out.append(path[i].name.as_ref());
         } else {
             out.append(keel::format("[{}]", path[i].index + 1u).as_ref());
         }
@@ -645,6 +647,8 @@ void DataInspector::RenderNavigationControls(
     for (keel::usize i = 0u; i < m_path.size(); ++i) {
         if (m_path[i].kind == InspectStepKind::Child) {
             segments.push_back(AddressBarSegment{.text = m_path[i].name.as_ref()});
+        } else if (m_path[i].kind == InspectStepKind::Cell && !m_path[i].name.empty()) {
+            segments.push_back(AddressBarSegment{.text = m_path[i].name.as_ref()});
         } else {
             const keel::StringRef idxLbl = ui.Format("[{}]", m_path[i].index + 1u);
             segments.push_back(AddressBarSegment{.text = idxLbl});
@@ -861,8 +865,21 @@ void DataInspector::RenderViewMenuItems(MenuScope& menu, Context& ui) {
     }
 
     switch (EffectiveViewKind()) {
+        case InspectNodeKind::Container: {
+            if (menu.Item("Filter...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                Container().OpenFind();
+            }
+            break;
+        }
         case InspectNodeKind::Text: {
             auto& ed = Text();
+            if (menu.Item("Find...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                ed.Controller().OpenFind();
+            }
+            if (menu.Item("Go to Line...", {.action = KeyAction::GoToLine})) {
+                ed.Controller().OpenGoToLine();
+            }
+            menu.Separator();
             bool wrap = ed.WordWrap();
             if (menu.Checkbox("Word Wrap", wrap).changed) ed.SetWordWrap(wrap);
             bool minimap = ed.ShowMinimap();
@@ -875,6 +892,10 @@ void DataInspector::RenderViewMenuItems(MenuScope& menu, Context& ui) {
         }
         case InspectNodeKind::Markdown: {
             auto& md = Markdown();
+            if (menu.Item("Find...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                md.OpenFind();
+            }
+            menu.Separator();
             MarkdownSubMode sub = md.SubMode();
             if (menu.Radio("Preview", sub, MarkdownSubMode::Preview).changed) md.SetSubMode(sub);
             if (menu.Radio("Split Editor & Preview", sub, MarkdownSubMode::Split).changed) md.SetSubMode(sub);
@@ -901,6 +922,10 @@ void DataInspector::RenderViewMenuItems(MenuScope& menu, Context& ui) {
         }
         case InspectNodeKind::Dicom: {
             auto& dcm = Dicom();
+            if (menu.Item("Filter DICOM Tags...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                dcm.OpenFind();
+            }
+            menu.Separator();
             bool sb = dcm.ShowToneSidebar();
             if (menu.Checkbox("Tone & Histogram Sidebar", sb).changed) dcm.SetShowToneSidebar(sb);
             bool tags = dcm.ShowTagsPanel();
@@ -910,6 +935,10 @@ void DataInspector::RenderViewMenuItems(MenuScope& menu, Context& ui) {
         case InspectNodeKind::Tensor:
         case InspectNodeKind::Table: {
             auto& ten = Tensor();
+            if (menu.Item("Find Cell...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                ten.OpenFind();
+            }
+            menu.Separator();
             bool heat = ten.Heatmap();
             if (menu.Checkbox("Heatmap Coloring", heat).changed) ten.SetHeatmap(heat);
             bool stats = ten.ShowStats();
@@ -961,14 +990,17 @@ void DataInspector::RenderViewMenuItems(MenuScope& menu, Context& ui) {
         }
         case InspectNodeKind::Binary: {
             auto& hx = Hex();
+            if (menu.Item("Find...", {.action = KeyAction::Find, .icon = Icon::Search()})) {
+                hx.OpenFind();
+            }
+            if (menu.Item("Go to Offset...", {.action = KeyAction::GoToLine})) {
+                hx.OpenGoToOffset();
+            }
+            menu.Separator();
             bool interp = hx.ShowInterpreter();
             if (menu.Checkbox("Data Interpreter Panel", interp).changed) hx.SetShowInterpreter(interp);
             bool be = hx.BigEndian();
             if (menu.Checkbox("Big-Endian Byte Order", be).changed) hx.SetBigEndian(be);
-            break;
-        }
-        case InspectNodeKind::Container: {
-            keel::discard(menu.Item("No additional container panels", {.disabled = true}));
             break;
         }
     }
@@ -1647,6 +1679,9 @@ void DataInspector::Render(
 ) {
     SyncSnapshot(ui, source);
 
+    auto findZone = ui.Zone({.findBarMode = opts.findBarMode});
+    keel::discard(findZone);
+
     auto frame = Box(ui, {
         .direction = FlexDirection::Column,
         .gap = 0.0f,
@@ -1783,16 +1818,29 @@ void DataInspector::Render(
             break;
         }
         case InspectNodeKind::Tensor:
-        case InspectNodeKind::Table:
+        case InspectNodeKind::Table: {
+            keel::Optional<InspectStep> drillCellStep{};
             Tensor().Render(
                 ui,
                 source,
                 m_rootUri.as_ref(),
                 m_path.as_ref(),
                 m_snapshot.tensor,
-                true
+                true,
+                [&](const InspectStep& step) { drillCellStep = step.Clone(); }
             );
+            if (drillCellStep.has_value()) {
+                if (m_snapshot.tensor.Numel() == 1u && m_snapshot.CanViewAs(InspectViewMask::Text)) {
+                    m_viewMode = InspectViewMode::Text;
+                } else {
+                    keel::Array<InspectStep> nextPath = CloneInspectPath(m_path.as_ref());
+                    nextPath.push_back(drillCellStep.value().Clone());
+                    const keel::String root = m_rootUri.clone();
+                    RequestTarget(root.as_ref(), nextPath.as_ref());
+                }
+            }
             break;
+        }
         case InspectNodeKind::Signal:
             Signal().Render(
                 ui,

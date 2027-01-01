@@ -144,6 +144,69 @@ bool OpenHdf5Target(LoadedTarget& target) {
 #endif
 }
 
+bool MatchHdf5ScalarStringPrefix(
+    LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath,
+    keel::usize& outConsumedSteps,
+    keel::String& outDisplayName,
+    keel::String& outUtf8,
+    keel::Array<InspectAttribute>& outAttrs
+) {
+    outConsumedSteps = 0u;
+    outDisplayName.clear();
+    outUtf8.clear();
+    outAttrs.clear();
+#if defined(GUIKIT_INSPECTOR_HAS_HDF5)
+    if (subPath.empty()) {
+        return false;
+    }
+    keel::String rel{};
+    for (keel::usize i = 0u; i < subPath.size(); ++i) {
+        if (subPath[i].kind != InspectStepKind::Child || subPath[i].name.empty()) {
+            break;
+        }
+        if (i > 0u) rel.push_back('/');
+        rel.append(subPath[i].name.as_ref());
+
+        // Groups cannot be datasets; probe dataset only when `open_group` does not match
+        if (auto gRes = target.h5File.open_group(rel.as_ref()); gRes && gRes.value().is_valid()) {
+            continue;
+        }
+        auto dsRes = target.h5File.open_dataset(rel.as_ref());
+        if (!dsRes) {
+            return false;
+        }
+        auto dtRes = dsRes.value().datatype();
+        auto spRes = dsRes.value().dataspace();
+        if (!dtRes || !spRes) {
+            return false;
+        }
+        keel::String dtLabel{};
+        const InspectDType dtype = MapHdf5Datatype(dtRes.value(), dtLabel);
+        const keel::u64 numel = spRes.value().extent_numel().value_or(0u);
+        if (dtype != InspectDType::String || numel != 1u) {
+            return false;
+        }
+        auto sRes = dsRes.value().read_all_strings();
+        if (!sRes) {
+            return false;
+        }
+        outConsumedSteps = i + 1u;
+        outDisplayName = subPath[i].name.clone();
+        if (!sRes.value().empty()) {
+            outUtf8 = sRes.value()[0].clone();
+        }
+        CollectHdf5Attributes(dsRes.value(), outAttrs);
+        return true;
+    }
+    return false;
+#else
+    keel::discard(target);
+    keel::discard(subPath);
+    return false;
+#endif
+}
+
 InspectNodeSnapshot ComputeHdf5Node(
     LoadedTarget& target,
     keel::ArrayRef<InspectStep> subPath
@@ -195,14 +258,23 @@ InspectNodeSnapshot ComputeHdf5Node(
                 } else if (oiRes && oiRes.value().type == keel::hdf5::ObjectType::Dataset) {
                     item.kind = InspectNodeKind::Tensor;
                     if (auto dsRes = grp.open_dataset(lnk.name.as_ref())) {
+                        keel::u64 numel = 0u;
                         if (auto dtRes = dsRes.value().datatype()) {
                             item.dtype = MapHdf5Datatype(dtRes.value(), item.typeLabel);
                         }
                         if (auto spRes = dsRes.value().dataspace()) {
                             item.dimsLabel = FormatDimensionsText(spRes.value().dims());
+                            numel = spRes.value().extent_numel().value_or(0u);
                         }
                         if (auto diRes = dsRes.value().info()) {
                             item.byteSize = diRes.value().allocated_bytes;
+                        }
+                        if (item.dtype == InspectDType::String && numel == 1u &&
+                            item.byteSize <= 2ULL * 1024ULL * 1024ULL) {
+                            item.kind = InspectNodeKind::Text;
+                            if (auto sRes = dsRes.value().read_all_strings(); sRes && !sRes.value().empty()) {
+                                item.preview = BuildSingleLineTextPreview(sRes.value()[0].as_ref());
+                            }
                         }
                     }
                 } else {

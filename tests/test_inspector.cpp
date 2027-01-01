@@ -1082,6 +1082,472 @@ void TestDataInspectorMenuBarAndDomainExports() {
         ui.ClearCanvas();
     }
 
+    // 7. In-memory Table string cell drill-in (with Transpose canonical coordinates) + writable text save-back
+    {
+        InspectTableColumn cols[2]{};
+        cols[0].name = keel::String::from("Id");
+        cols[1].name = keel::String::from("ConfigXml");
+        keel::String cells[4]{
+            keel::String::from("101"),
+            keel::String::from("<?xml version=\"1.0\"?><Setup><Gain>12</Gain></Setup>"),
+            keel::String::from("102"),
+            keel::String::from("{\"probe\":\"PA64\",\"elements\":64}")
+        };
+        src.PutTable(
+            "mem://tbl",
+            {},
+            "Runs",
+            keel::ArrayRef<InspectTableColumn>(cols, 2u),
+            2u,
+            keel::ArrayRef<keel::String>(cells, 4u),
+            {},
+            true // writable
+        );
+
+        InspectNodeSnapshot tblSnap{};
+        bool pending = false;
+        KEEL_REQUIRE(src.QueryNode("mem://tbl", {}, tblSnap, pending));
+
+        TensorInspector ten{};
+        // Swap axes (Transpose: viewRow = col, viewCol = row) and verify canonical cell coordinates!
+        ten.SwapAxes();
+        InspectStep cellStep{};
+        ten.BuildDrillCellStep(tblSnap.tensor, 1u, 0u, cellStep); // col=1 ("ConfigXml"), row=0
+        KEEL_CHECK(cellStep.kind == InspectStepKind::Cell);
+        KEEL_REQUIRE(cellStep.coords.size() == 2u);
+        KEEL_CHECK(cellStep.coords[0] == 0u && cellStep.coords[1] == 1u);
+        KEEL_CHECK(cellStep.name == "[1, ConfigXml]");
+
+        InspectNodeSnapshot cellSnap{};
+        KEEL_REQUIRE(src.QueryNode("mem://tbl", keel::ArrayRef<InspectStep>(&cellStep, 1u), cellSnap, pending));
+        KEEL_CHECK(cellSnap.ok && cellSnap.kind == InspectNodeKind::Text);
+        KEEL_CHECK(cellSnap.text.languageHint == "xml");
+        KEEL_CHECK(cellSnap.text.writable);
+
+        InspectTextPayload cellTxt{};
+        KEEL_REQUIRE(src.QueryTextData("mem://tbl", keel::ArrayRef<InspectStep>(&cellStep, 1u), 0u, 65536u, cellTxt, pending));
+        KEEL_CHECK(cellTxt.utf8Text.as_ref().find("<Gain>12</Gain>") != keel::kInvalidIndex);
+
+        keel::String saveErr{};
+        KEEL_CHECK(src.CommitTextData(
+            "mem://tbl",
+            keel::ArrayRef<InspectStep>(&cellStep, 1u),
+            "<?xml version=\"1.0\"?><Setup><Gain>24</Gain></Setup>",
+            keel::TextEncoding::Utf8,
+            keel::EolKind::Lf,
+            saveErr
+        ));
+        InspectTensorTile checkTile{};
+        InspectSliceSpec defSlice{};
+        KEEL_REQUIRE(src.QueryTensorTile("mem://tbl", {}, defSlice, 0u, 1u, 1u, 1u, checkTile, pending));
+        KEEL_CHECK(checkTile.hasStrings && !checkTile.stringValues.empty());
+        KEEL_CHECK(checkTile.stringValues[0].as_ref().find("<Gain>24</Gain>") != keel::kInvalidIndex);
+    }
+
+#if defined(TEST_INSPECTOR_HAS_HDF5)
+    // 8. HDF5 scalar XML string dataset (`BusinessSetup`) + 2D string dataset cell drill-in
+    {
+        const keel::String h5Path = keel::format("{}/penelope_mock.nde", dir.as_ref());
+        {
+            auto fRes = keel::hdf5::File::create(h5Path.as_ref());
+            KEEL_REQUIRE(fRes.is_ok());
+            auto& h5 = fRes.value();
+
+            const auto scalarSpace = keel::hdf5::Dataspace::scalar();
+            auto dsXmlRes = h5.create_dataset(
+                "BusinessSetup",
+                keel::hdf5::Datatype::fixed_string(128u),
+                scalarSpace
+            );
+            KEEL_REQUIRE(dsXmlRes.is_ok());
+            const keel::StringRef xmlBody = "<?xml version=\"1.0\" encoding=\"utf-8\"?><BusinessSetup><Probe id=\"PA64\"/></BusinessSetup>";
+            KEEL_REQUIRE(dsXmlRes.value().write_strings(scalarSpace, keel::ArrayRef<keel::StringRef>(&xmlBody, 1u)).is_ok());
+
+            auto attrRes = dsXmlRes.value().create_attribute(
+                "SchemaVersion",
+                keel::hdf5::Datatype::fixed_string(16u),
+                scalarSpace
+            );
+            KEEL_REQUIRE(attrRes.is_ok());
+            const keel::StringRef verStr = "2.1";
+            KEEL_REQUIRE(attrRes.value().write_strings(keel::ArrayRef<keel::StringRef>(&verStr, 1u)).is_ok());
+
+            const keel::u64 matDims[2] = {2u, 2u};
+            auto matSpaceRes = keel::hdf5::Dataspace::simple(keel::ArrayRef<keel::u64>(matDims, 2u));
+            KEEL_REQUIRE(matSpaceRes.is_ok());
+            auto dsGridRes = h5.create_dataset(
+                "LogCells",
+                keel::hdf5::Datatype::vlen_string(),
+                matSpaceRes.value()
+            );
+            KEEL_REQUIRE(dsGridRes.is_ok());
+            const keel::StringRef gridStrings[4] = {
+                "plain cell 0,0",
+                "{\"channel\":1,\"status\":\"OK\"}",
+                "plain cell 1,0",
+                "<Note><Msg>Calibrated</Msg></Note>"
+            };
+            KEEL_REQUIRE(dsGridRes.value().write_strings(
+                matSpaceRes.value(),
+                keel::ArrayRef<keel::StringRef>(gridStrings, 4u)
+            ).is_ok());
+            KEEL_REQUIRE(h5.close().is_ok());
+        }
+
+        FileInspectSource fsrc(false);
+        bool pending = false;
+
+        // Root group listing shows scalar string preview and `Text` kind
+        InspectNodeSnapshot rootSnap{};
+        KEEL_REQUIRE(fsrc.QueryNode(h5Path.as_ref(), {}, rootSnap, pending));
+        bool foundBizPreview = false;
+        for (keel::usize i = 0u; i < rootSnap.children.size(); ++i) {
+            if (rootSnap.children[i].name == "BusinessSetup") {
+                KEEL_CHECK(rootSnap.children[i].kind == InspectNodeKind::Text);
+                KEEL_CHECK(rootSnap.children[i].preview.as_ref().find("<BusinessSetup>") != keel::kInvalidIndex);
+                foundBizPreview = true;
+            }
+        }
+        KEEL_CHECK(foundBizPreview);
+
+        // Scalar XML dataset opens directly as `Text` by default AND exposes XML `Nodes` + HDF5 `Meta` + `Hex`!
+        InspectStep bizStep{};
+        bizStep.kind = InspectStepKind::Child;
+        bizStep.name = keel::String::from("BusinessSetup");
+        InspectNodeSnapshot bizSnap{};
+        KEEL_REQUIRE(fsrc.QueryNode(h5Path.as_ref(), keel::ArrayRef<InspectStep>(&bizStep, 1u), bizSnap, pending));
+        KEEL_CHECK(bizSnap.ok && bizSnap.kind == InspectNodeKind::Text);
+        KEEL_CHECK(bizSnap.CanViewAs(InspectViewMask::Text));
+        KEEL_CHECK(bizSnap.CanViewAs(InspectViewMask::Container)); // XML DOM `Nodes`!
+        KEEL_CHECK(bizSnap.CanViewAs(InspectViewMask::Hex));
+        KEEL_CHECK(bizSnap.text.languageHint == "xml");
+        KEEL_CHECK(!bizSnap.children.empty()); // `<Probe>` XML child node!
+        bool foundH5Attr = false;
+        for (keel::usize i = 0u; i < bizSnap.attributes.size(); ++i) {
+            if (bizSnap.attributes[i].key == "SchemaVersion" && bizSnap.attributes[i].valueText == "2.1") {
+                foundH5Attr = true;
+            }
+        }
+        KEEL_CHECK(foundH5Attr);
+
+        InspectTextPayload bizTxt{};
+        KEEL_REQUIRE(fsrc.QueryTextData(h5Path.as_ref(), keel::ArrayRef<InspectStep>(&bizStep, 1u), 0u, 65536u, bizTxt, pending));
+        KEEL_CHECK(bizTxt.utf8Text.as_ref().find("PA64") != keel::kInvalidIndex);
+
+        // 2D HDF5 string dataset cell `(0, 1)` containing JSON drills into `Text` + JSON `Nodes`!
+        InspectStep drillPath[2]{};
+        drillPath[0].kind = InspectStepKind::Child;
+        drillPath[0].name = keel::String::from("LogCells");
+        drillPath[1].kind = InspectStepKind::Cell;
+        drillPath[1].name = keel::String::from("[1, 2]");
+        drillPath[1].coords.push_back(0u);
+        drillPath[1].coords.push_back(1u);
+
+        InspectNodeSnapshot jsonCellSnap{};
+        KEEL_REQUIRE(fsrc.QueryNode(h5Path.as_ref(), keel::ArrayRef<InspectStep>(drillPath, 2u), jsonCellSnap, pending));
+        KEEL_CHECK(jsonCellSnap.ok && jsonCellSnap.kind == InspectNodeKind::Text);
+        KEEL_CHECK(jsonCellSnap.text.languageHint == "json");
+        KEEL_CHECK(jsonCellSnap.CanViewAs(InspectViewMask::Container));
+        KEEL_CHECK(jsonCellSnap.children.size() == 2u); // "channel" and "status" JSON keys!
+    }
+#endif
+
+    // 9. Unified Ctrl+F FindOverlay & Ctrl+G GoToOverlay in HexInspector and TensorInspector
+    {
+        class TextCaptureCanvas final : public NullCanvas {
+        public:
+            keel::Array<keel::String> texts{};
+
+            void ClearCaptured() noexcept { texts.clear(); }
+
+            [[nodiscard]] bool HasText(keel::StringRef needle) const noexcept {
+                for (keel::usize i = 0u; i < texts.size(); ++i) {
+                    if (texts[i].as_ref() == needle) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void DrawText(keel::StringRef text, Vec2 pos, keel::f32 fontSize, Color color) override {
+                texts.push_back(keel::String::from(text));
+                NullCanvas::DrawText(text, pos, fontSize, color);
+            }
+            void DrawTextStyled(
+                keel::StringRef text,
+                Vec2 pos,
+                keel::f32 fontSize,
+                Color color,
+                FontStyle style,
+                keel::f32 angleDeg = 0.0f
+            ) override {
+                texts.push_back(keel::String::from(text));
+                NullCanvas::DrawTextStyled(text, pos, fontSize, color, style, angleDeg);
+            }
+            void DrawTextBox(
+                keel::StringRef text,
+                Rect bounds,
+                keel::f32 fontSize,
+                Color color,
+                keel::f32 alignX = 0.0f,
+                keel::f32 alignY = 0.5f
+            ) override {
+                texts.push_back(keel::String::from(text));
+                NullCanvas::DrawTextBox(text, bounds, fontSize, color, alignX, alignY);
+            }
+            void DrawTextBoxStyled(
+                keel::StringRef text,
+                Rect bounds,
+                keel::f32 fontSize,
+                Color color,
+                FontStyle style,
+                keel::f32 alignX = 0.0f,
+                keel::f32 alignY = 0.5f
+            ) override {
+                texts.push_back(keel::String::from(text));
+                NullCanvas::DrawTextBoxStyled(text, bounds, fontSize, color, style, alignX, alignY);
+            }
+        };
+
+        TextCaptureCanvas nc{};
+        Context ui{};
+        ui.BindCanvas(&nc);
+
+        auto renderHexFrame = [&](DataInspector& insp) {
+            nc.ClearCaptured();
+            ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+            insp.Render(ui, src);
+            ui.EndFrame(nc);
+        };
+
+        // HexInspector: Ctrl+F -> opens FindOverlay ("Txt" mode toggle) -> Ctrl+G switches to GoToOverlay ("Offset:") -> Escape closes
+        DataInspector hexInsp{};
+        hexInsp.OpenTarget("mem://raw");
+        renderHexFrame(hexInsp);
+        KEEL_CHECK(!nc.HasText("Txt"));
+        KEEL_CHECK(!nc.HasText("Offset:"));
+
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(hexInsp);
+        KEEL_CHECK(nc.HasText("Txt"));
+        KEEL_CHECK(!nc.HasText("Offset:"));
+
+        ui.OnKeyDown(Key::G, {.ctrl = true});
+        ui.OnKeyUp(Key::G, {.ctrl = true});
+        renderHexFrame(hexInsp);
+        KEEL_CHECK(!nc.HasText("Txt"));
+        KEEL_CHECK(nc.HasText("Offset:"));
+
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderHexFrame(hexInsp);
+        KEEL_CHECK(!nc.HasText("Offset:"));
+
+        // TensorInspector: Ctrl+F -> opens FindOverlay ("Aa" toggle) -> typing finds cell immediately -> Escape closes
+        DataInspector tenInsp{};
+        tenInsp.OpenTarget("mem://tbl");
+        renderHexFrame(tenInsp);
+        KEEL_CHECK(!nc.HasText("Aa"));
+
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(tenInsp);
+        KEEL_CHECK(nc.HasText("Aa"));
+        // Second settle frame focuses the FindOverlay InputField
+        renderHexFrame(tenInsp);
+
+        ui.OnTextInput("PA64");
+        renderHexFrame(tenInsp);
+        KEEL_CHECK(nc.HasText("[2,2]"));
+        KEEL_CHECK(tenInsp.Tensor().Grid().HasSelection());
+        KEEL_CHECK(tenInsp.Tensor().Grid().ActiveRow() == 1u && tenInsp.Tensor().Grid().ActiveCol() == 1u);
+
+        // Repeated Ctrl+F while FindOverlay is already focused selects all so typing replaces query cleanly
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(tenInsp);
+        ui.OnTextInput("102");
+        renderHexFrame(tenInsp);
+        KEEL_CHECK(nc.HasText("[2,1]"));
+        KEEL_CHECK(tenInsp.Tensor().Grid().ActiveRow() == 1u && tenInsp.Tensor().Grid().ActiveCol() == 0u);
+
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderHexFrame(tenInsp);
+        KEEL_CHECK(!nc.HasText("Aa"));
+
+        // TextInspector (Read-Only): no redundant sub-toolbar, Ctrl+F opens inline FindBar immediately
+        src.PutText("mem://code", {}, "Sample.json", "{\n  \"alpha\": 1,\n  \"omega\": 2\n}\n", false, "json");
+        DataInspector txtInsp{};
+        txtInsp.OpenTarget("mem://code");
+        renderHexFrame(txtInsp);
+        KEEL_CHECK(!txtInsp.Text().LastSearchOpen());
+        KEEL_CHECK(!nc.HasText("Go to Line"));
+        KEEL_CHECK(!nc.HasText("Minimap"));
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(txtInsp);
+        KEEL_CHECK(txtInsp.Text().LastSearchOpen());
+        KEEL_CHECK(nc.HasText("Aa"));
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderHexFrame(txtInsp);
+        KEEL_CHECK(!txtInsp.Text().LastSearchOpen());
+
+        src.PutMarkdown("mem://doc", {}, "Guide.md", "# Heading\n\nSearchable paragraph token.\n", false);
+        DataInspector mdInsp{};
+        mdInsp.OpenTarget("mem://doc");
+        renderHexFrame(mdInsp);
+        KEEL_CHECK(!nc.HasText("0/0"));
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(mdInsp);
+        KEEL_CHECK(nc.HasText("0/0"));
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderHexFrame(mdInsp);
+        KEEL_CHECK(!nc.HasText("0/0"));
+
+        // ContainerInspector:
+        // 1) Default DataInspector FindBarMode::InlineBar -> hidden until Ctrl+F, Esc closes & resets filter
+        InspectChildItem kids[2]{};
+        kids[0].name = keel::String::from("AlphaDataset");
+        kids[0].typeLabel = keel::String::from("float64");
+        kids[0].step.kind = InspectStepKind::Child;
+        kids[0].step.name = kids[0].name.clone();
+        kids[1].name = keel::String::from("BetaDataset");
+        kids[1].typeLabel = keel::String::from("float64");
+        kids[1].step.kind = InspectStepKind::Child;
+        kids[1].step.name = kids[1].name.clone();
+        src.PutContainer("mem://grp", {}, "RootGroup", "HDF5", keel::ArrayRef<InspectChildItem>(kids, 2u));
+
+        DataInspector grpInsp{};
+        grpInsp.OpenTarget("mem://grp");
+        renderHexFrame(grpInsp);
+        KEEL_CHECK(!grpInsp.Container().IsFindOpen());
+        KEEL_CHECK(nc.HasText("AlphaDataset") && nc.HasText("BetaDataset"));
+
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderHexFrame(grpInsp);
+        KEEL_CHECK(grpInsp.Container().IsFindOpen());
+        renderHexFrame(grpInsp); // settle focus
+        ui.OnTextInput("Beta");
+        renderHexFrame(grpInsp);
+        KEEL_CHECK(!nc.HasText("AlphaDataset") && nc.HasText("BetaDataset"));
+        KEEL_CHECK(nc.HasText("1/2"));
+
+        // Escape in InlineBar mode closes the bar and restores all rows
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderHexFrame(grpInsp);
+        KEEL_CHECK(!grpInsp.Container().IsFindOpen());
+        KEEL_CHECK(nc.HasText("AlphaDataset") && nc.HasText("BetaDataset"));
+
+        // 2) PersistentBar mode -> always visible, 1st Esc clears query, 2nd Esc blurs while staying open
+        DataInspectorOptions persistOpts{};
+        persistOpts.findBarMode = FindBarMode::PersistentBar;
+        auto renderPersistFrame = [&](DataInspector& insp) {
+            nc.ClearCaptured();
+            ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+            insp.Render(ui, src, persistOpts);
+            ui.EndFrame(nc);
+        };
+
+        DataInspector pGrpInsp{};
+        pGrpInsp.OpenTarget("mem://grp");
+        renderPersistFrame(pGrpInsp);
+        KEEL_CHECK(pGrpInsp.Container().IsFindOpen());
+        KEEL_CHECK(nc.HasText("2/2"));
+
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        renderPersistFrame(pGrpInsp);
+        renderPersistFrame(pGrpInsp);
+        ui.OnTextInput("Beta");
+        renderPersistFrame(pGrpInsp);
+        KEEL_CHECK(!nc.HasText("AlphaDataset") && nc.HasText("BetaDataset"));
+        KEEL_CHECK(nc.HasText("1/2"));
+
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderPersistFrame(pGrpInsp);
+        KEEL_CHECK(pGrpInsp.Container().IsFindOpen());
+        KEEL_CHECK(nc.HasText("AlphaDataset") && nc.HasText("BetaDataset"));
+        KEEL_CHECK(ui.GetFocusedId().IsValid());
+
+        ui.OnKeyDown(Key::Escape);
+        ui.OnKeyUp(Key::Escape);
+        renderPersistFrame(pGrpInsp);
+        KEEL_CHECK(pGrpInsp.Container().IsFindOpen());
+        KEEL_CHECK(!ui.GetFocusedId().IsValid());
+
+        // Async FileInspectSource >128-row CSV search streams tiles without false 0/0 and finds row 260
+        const keel::String bigCsvPath = keel::format("{}/big_300_rows.csv", dir.as_ref());
+        {
+            keel::String csvBody = keel::String::from("Idx,Tag\n");
+            for (keel::u32 r = 1u; r <= 300u; ++r) {
+                if (r == 260u) {
+                    csvBody.append(keel::format("{},NEEDLE_260\n", r).as_ref());
+                } else {
+                    csvBody.append(keel::format("{},RowVal_{}\n", r, r).as_ref());
+                }
+            }
+            KEEL_REQUIRE(keel::fs_write_file(
+                bigCsvPath.as_ref(),
+                keel::ByteRef(reinterpret_cast<const keel::u8*>(csvBody.data()), csvBody.size())
+            ).is_ok());
+        }
+        FileInspectSource asyncCsvSrc(true);
+        DataInspector asyncTenInsp{};
+        asyncTenInsp.OpenTarget(bigCsvPath.as_ref());
+        for (keel::u32 spin = 0u; spin < 150u; ++spin) {
+            keel::discard(asyncCsvSrc.Pump());
+            nc.ClearCaptured();
+            ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+            asyncTenInsp.Render(ui, asyncCsvSrc);
+            ui.EndFrame(nc);
+            if (asyncTenInsp.Snapshot().ok) {
+                break;
+            }
+            keel::sleep_ms(3u);
+        }
+        KEEL_REQUIRE(asyncTenInsp.Snapshot().ok);
+
+        ui.OnKeyDown(Key::F, {.ctrl = true});
+        ui.OnKeyUp(Key::F, {.ctrl = true});
+        nc.ClearCaptured();
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        asyncTenInsp.Render(ui, asyncCsvSrc);
+        ui.EndFrame(nc);
+        // Settle focus into FindOverlay InputField
+        nc.ClearCaptured();
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        asyncTenInsp.Render(ui, asyncCsvSrc);
+        ui.EndFrame(nc);
+
+        ui.OnTextInput("NEEDLE_260");
+        bool foundRow260 = false;
+        for (keel::u32 spin = 0u; spin < 200u; ++spin) {
+            keel::discard(asyncCsvSrc.Pump());
+            nc.ClearCaptured();
+            ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+            asyncTenInsp.Render(ui, asyncCsvSrc);
+            ui.EndFrame(nc);
+            if (nc.HasText("[260,2]")) {
+                foundRow260 = true;
+                break;
+            }
+            keel::sleep_ms(3u);
+        }
+        KEEL_CHECK(foundRow260);
+        KEEL_CHECK(asyncTenInsp.Tensor().Grid().ActiveRow() == 259u &&
+                   asyncTenInsp.Tensor().Grid().ActiveCol() == 1u);
+
+        ui.ClearCanvas();
+    }
+
     keel::discard(keel::fs_remove_all(dir.as_ref()));
 }
 

@@ -510,7 +510,8 @@ void InMemoryInspectSource::PutTable(
     keel::ArrayRef<InspectTableColumn> columns,
     keel::u64 rowCount,
     keel::ArrayRef<keel::String> rowMajorCells,
-    keel::ArrayRef<InspectAttribute> attributes
+    keel::ArrayRef<InspectAttribute> attributes,
+    bool writable
 ) {
     auto& entry = m_impl->Upsert(FormatInspectPathKey(rootUri, path));
     entry.snapshot.ok = true;
@@ -524,7 +525,7 @@ void InMemoryInspectSource::PutTable(
     }
     entry.snapshot.tensor.dtype = InspectDType::Table;
     entry.snapshot.tensor.isTable = true;
-    entry.snapshot.tensor.readOnly = true;
+    entry.snapshot.tensor.readOnly = !writable;
     entry.snapshot.tensor.dims.push_back(rowCount);
     entry.snapshot.tensor.dims.push_back(keel::as<keel::u64>(columns.size()));
     entry.snapshot.tensor.tableColumns.reserve(columns.size());
@@ -907,6 +908,51 @@ bool InMemoryInspectSource::QueryNode(
     const keel::String key = FormatInspectPathKey(rootUri, path);
     const auto* entry = m_impl->Find(key.as_ref());
     if (!entry) {
+        if (!path.empty() && path.back().kind == InspectStepKind::Cell) {
+            const keel::String parentKey = FormatInspectPathKey(rootUri, path.slice(0u, path.size() - 1u));
+            const auto* parent = m_impl->Find(parentKey.as_ref());
+            if (parent && parent->snapshot.kind == InspectNodeKind::Table) {
+                const auto& cellStep = path.back();
+                const keel::u64 r = !cellStep.coords.empty() ? cellStep.coords[0] : 0u;
+                const keel::u64 c = cellStep.coords.size() >= 2u ? cellStep.coords[1] : 0u;
+                const keel::usize cols = parent->snapshot.tensor.tableColumns.size();
+                const keel::u64 rows = !parent->snapshot.tensor.dims.empty() ? parent->snapshot.tensor.dims[0] : 0u;
+                const keel::usize flatIdx = keel::as<keel::usize>(r) * cols + keel::as<keel::usize>(c);
+                if (r < rows && c < cols && flatIdx < parent->tableRowMajor.size()) {
+                    const keel::StringRef val = parent->tableRowMajor[flatIdx].as_ref();
+                    const keel::StringRef trimmed = val.trim_left();
+                    keel::StringRef langHint = "";
+                    if (trimmed.size() >= 2u && trimmed[0] == '<') {
+                        langHint = "xml";
+                    } else if (!trimmed.empty() && (trimmed[0] == '{' || trimmed[0] == '[')) {
+                        langHint = "json";
+                    }
+                    outSnapshot = InspectNodeSnapshot{};
+                    outSnapshot.ok = true;
+                    outSnapshot.kind = InspectNodeKind::Text;
+                    outSnapshot.title = !cellStep.name.empty()
+                        ? cellStep.name.clone()
+                        : keel::format("[{}, {}]", r + 1u, c + 1u);
+                    outSnapshot.formatBadge = langHint == "xml"
+                        ? keel::String::from("XML")
+                        : (langHint == "json" ? keel::String::from("JSON") : keel::String::from("TEXT"));
+                    outSnapshot.viewMask = InspectViewMask::Text | InspectViewMask::Hex;
+                    outSnapshot.text.encoding = keel::TextEncoding::Utf8;
+                    outSnapshot.text.eol = keel::EolKind::Lf;
+                    outSnapshot.text.writable = !parent->snapshot.tensor.readOnly;
+                    outSnapshot.text.totalBytes = keel::as<keel::u64>(val.size());
+                    outSnapshot.text.lineCount = CountLinesInUtf8(val);
+                    outSnapshot.text.languageHint = keel::String::from(langHint);
+                    outSnapshot.binary.totalBytes = keel::as<keel::u64>(val.size());
+                    outSnapshot.subtitle = keel::format(
+                        "{} lines, {}",
+                        outSnapshot.text.lineCount,
+                        FormatHumanBytes(outSnapshot.text.totalBytes).as_ref()
+                    );
+                    return true;
+                }
+            }
+        }
         outSnapshot = InspectNodeSnapshot{};
         outSnapshot.ok = false;
         outSnapshot.errorMsg = keel::format("Node not found: {}", key.as_ref());
@@ -1314,7 +1360,30 @@ bool InMemoryInspectSource::QueryTextData(
     outPending = false;
     const keel::String key = FormatInspectPathKey(rootUri, path);
     const auto* entry = m_impl->Find(key.as_ref());
-    if (!entry || !entry->snapshot.CanViewAs(InspectViewMask::Text | InspectViewMask::Markdown)) {
+    if (!entry) {
+        if (!path.empty() && path.back().kind == InspectStepKind::Cell) {
+            const keel::String parentKey = FormatInspectPathKey(rootUri, path.slice(0u, path.size() - 1u));
+            const auto* parent = m_impl->Find(parentKey.as_ref());
+            if (parent && parent->snapshot.kind == InspectNodeKind::Table) {
+                const auto& cellStep = path.back();
+                const keel::u64 r = !cellStep.coords.empty() ? cellStep.coords[0] : 0u;
+                const keel::u64 c = cellStep.coords.size() >= 2u ? cellStep.coords[1] : 0u;
+                const keel::usize cols = parent->snapshot.tensor.tableColumns.size();
+                const keel::usize flatIdx = keel::as<keel::usize>(r) * cols + keel::as<keel::usize>(c);
+                if (flatIdx < parent->tableRowMajor.size()) {
+                    outText = InspectTextPayload{};
+                    outText.utf8Text = parent->tableRowMajor[flatIdx].clone();
+                    outText.encoding = keel::TextEncoding::Utf8;
+                    outText.eol = keel::EolKind::Lf;
+                    outText.writable = !parent->snapshot.tensor.readOnly;
+                    outText.totalBytes = keel::as<keel::u64>(outText.utf8Text.size());
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if (!entry->snapshot.CanViewAs(InspectViewMask::Text | InspectViewMask::Markdown)) {
         return false;
     }
     outText = InspectTextPayload{};
@@ -1340,6 +1409,28 @@ bool InMemoryInspectSource::CommitTextData(
     const keel::String key = FormatInspectPathKey(rootUri, path);
     auto* entry = m_impl->FindMut(key.as_ref());
     if (!entry) {
+        if (!path.empty() && path.back().kind == InspectStepKind::Cell) {
+            const keel::String parentKey = FormatInspectPathKey(rootUri, path.slice(0u, path.size() - 1u));
+            auto* parent = m_impl->FindMut(parentKey.as_ref());
+            if (parent && parent->snapshot.kind == InspectNodeKind::Table) {
+                if (parent->snapshot.tensor.readOnly) {
+                    outError = keel::String::from("Target table is read-only");
+                    return false;
+                }
+                const auto& cellStep = path.back();
+                const keel::u64 r = !cellStep.coords.empty() ? cellStep.coords[0] : 0u;
+                const keel::u64 c = cellStep.coords.size() >= 2u ? cellStep.coords[1] : 0u;
+                const keel::usize cols = parent->snapshot.tensor.tableColumns.size();
+                const keel::usize flatIdx = keel::as<keel::usize>(r) * cols + keel::as<keel::usize>(c);
+                if (flatIdx >= parent->tableRowMajor.size()) {
+                    outError = keel::String::from("Cell index out of bounds");
+                    return false;
+                }
+                parent->tableRowMajor[flatIdx] = keel::String::from(utf8Text);
+                ++m_impl->generation;
+                return true;
+            }
+        }
         outError = keel::String::from("Node not found");
         return false;
     }
@@ -1374,6 +1465,35 @@ bool InMemoryInspectSource::QueryByteWindow(
     const keel::String key = FormatInspectPathKey(rootUri, path);
     const auto* entry = m_impl->Find(key.as_ref());
     if (!entry) {
+        if (!path.empty() && path.back().kind == InspectStepKind::Cell) {
+            const keel::String parentKey = FormatInspectPathKey(rootUri, path.slice(0u, path.size() - 1u));
+            const auto* parent = m_impl->Find(parentKey.as_ref());
+            if (parent && parent->snapshot.kind == InspectNodeKind::Table) {
+                const auto& cellStep = path.back();
+                const keel::u64 r = !cellStep.coords.empty() ? cellStep.coords[0] : 0u;
+                const keel::u64 c = cellStep.coords.size() >= 2u ? cellStep.coords[1] : 0u;
+                const keel::usize cols = parent->snapshot.tensor.tableColumns.size();
+                const keel::usize flatIdx = keel::as<keel::usize>(r) * cols + keel::as<keel::usize>(c);
+                if (flatIdx < parent->tableRowMajor.size()) {
+                    const auto& str = parent->tableRowMajor[flatIdx];
+                    outWindow = InspectByteWindow{};
+                    outWindow.totalBytes = keel::as<keel::u64>(str.size());
+                    outWindow.offset = offset;
+                    if (offset >= outWindow.totalBytes || length == 0u) {
+                        return true;
+                    }
+                    const keel::u64 avail = outWindow.totalBytes - offset;
+                    const keel::usize take = keel::as<keel::usize>(avail < length ? avail : length);
+                    outWindow.bytes.resize(take);
+                    keel::mem_copy(
+                        outWindow.bytes.data(),
+                        reinterpret_cast<const keel::u8*>(str.data()) + keel::as<keel::usize>(offset),
+                        take
+                    );
+                    return true;
+                }
+            }
+        }
         return false;
     }
 

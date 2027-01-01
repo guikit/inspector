@@ -135,7 +135,8 @@ enum class InspectNumberFormat : keel::u8 {
 /// Kind of navigation step along an inspection path.
 enum class InspectStepKind : keel::u8 {
     Child = 0u, ///< Named child group, archive entry, JSON key, XML element, dataset, variable, field, or sheet
-    Index = 1u  ///< 0-based linear cell / element / array index
+    Index = 1u, ///< 0-based linear cell / element / array index
+    Cell  = 2u  ///< Canonical 0-based N-D coordinate step into a string tensor/table cell
 };
 
 /// Single breadcrumb drill-in step inside a container or array.
@@ -143,6 +144,7 @@ struct InspectStep {
     InspectStepKind kind = InspectStepKind::Child;
     keel::String name{};
     keel::u64 index = 0u;
+    keel::Array<keel::u64> coords{};
 
     [[nodiscard]] InspectStep Clone() const;
     [[nodiscard]] bool operator==(const InspectStep& other) const noexcept;

@@ -18,7 +18,7 @@ namespace guikit::inspector {
 /// heatmap coloring, summary statistics strip, CSV clipboard copy, and optional inline cell editing.
 class TensorInspector {
 public:
-    using DrillCellCallback = keel::Function<void(keel::u64 row, keel::u64 col)>;
+    using DrillCellCallback = keel::Function<void(const InspectStep& cellStep)>;
 
     TensorInspector() = default;
     ~TensorInspector() noexcept = default;
@@ -27,6 +27,14 @@ public:
     TensorInspector& operator=(const TensorInspector&) = delete;
 
     void ResetForTarget() noexcept;
+
+    /// Maps `(viewRow, viewCol)` through the current slice/transpose state into a canonical N-D `InspectStepKind::Cell`.
+    void BuildDrillCellStep(
+        const InspectTensorMeta& meta,
+        keel::u64 viewRow,
+        keel::u64 viewCol,
+        InspectStep& outStep
+    ) const;
 
     void RenderToolbarControls(
         ToolbarScope& tb,
@@ -59,6 +67,14 @@ public:
     [[nodiscard]] const InspectSliceSpec& SliceSpec() const noexcept { return m_slice; }
     void SwapAxes() noexcept;
 
+    [[nodiscard]] const DataGrid& Grid() const noexcept { return m_grid; }
+    void OpenFind() noexcept {
+        m_searchOpen = true;
+        m_pendingFindFocus = true;
+    }
+    [[nodiscard]] bool IsSearchOpen() const noexcept { return m_searchOpen; }
+    [[nodiscard]] bool IsSearching() const noexcept { return m_activeSearch.active; }
+
 private:
     struct CachedTile {
         keel::u64 tileRow = 0u;
@@ -68,9 +84,21 @@ private:
         InspectTensorTile data{};
     };
 
+    struct ActiveCellSearch {
+        bool active = false;
+        bool forward = true;
+        keel::u64 originFlat = 0u;
+        keel::u64 stepCursor = 1u;
+        keel::u64 stepLimit = 0u;
+        keel::u64 totalCells = 0u;
+        keel::u64 sliceHash = 0u;
+    };
+
     static constexpr keel::u32 kTileRows = 128u;
     static constexpr keel::u32 kTileCols = 32u;
     static constexpr keel::usize kMaxCachedTiles = 24u;
+    static constexpr keel::u64 kMaxSearchCells = 4ULL * 1024ULL * 1024ULL;
+    static constexpr keel::u32 kSearchCellsPerFrame = 16384u;
 
     DataGrid m_grid{};
     InspectSliceSpec m_slice{};
@@ -79,6 +107,14 @@ private:
     keel::i32 m_colWidthChars = 13;
     bool m_heatmap = false;
     bool m_showStats = true;
+
+    bool m_searchOpen = false;
+    bool m_pendingFindFocus = false;
+    bool m_searchMatchCase = false;
+    bool m_searchMissed = false;
+    bool m_searchMatched = false;
+    ActiveCellSearch m_activeSearch{};
+    keel::String m_searchInput{};
 
     keel::String m_targetKey{};
     keel::u64 m_syncedGen = 0u;

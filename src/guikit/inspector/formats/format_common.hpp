@@ -112,6 +112,8 @@ struct LoadedTarget {
     DetectedFormat kind = DetectedFormat::Binary;
     bool ok = false;
     bool domSkippedLargeFile = false;
+    bool preferTextDefaultKind = false;
+    keel::Array<InspectAttribute> inheritedAttrs{};
     keel::String errorMsg{};
 
     /// Owned raw bytes when extracted from an archive, read via `VirtualFileReader`, or cached for DOM formats.
@@ -181,6 +183,7 @@ struct LoadedTarget {
 [[nodiscard]] char AsciiLower(char c) noexcept;
 [[nodiscard]] keel::String LowerExtension(keel::StringRef path);
 [[nodiscard]] keel::String UpperBadge(keel::StringRef s);
+[[nodiscard]] keel::String BuildSingleLineTextPreview(keel::StringRef utf8, keel::usize maxBytes = 80u);
 void PushAttr(
     keel::Array<InspectAttribute>& attrs,
     keel::StringRef key,
@@ -250,6 +253,13 @@ bool QueryTargetFigures(
 
 // format_mat.cpp
 bool OpenMatTarget(LoadedTarget& target);
+bool MatchMatScalarStringPrefix(
+    LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath,
+    keel::usize& outConsumedSteps,
+    keel::String& outDisplayName,
+    keel::String& outUtf8
+);
 [[nodiscard]] InspectNodeSnapshot ComputeMatNode(
     LoadedTarget& target,
     keel::ArrayRef<InspectStep> subPath
@@ -267,6 +277,14 @@ bool ComputeMatTensorTile(
 
 // format_hdf5.cpp
 bool OpenHdf5Target(LoadedTarget& target);
+bool MatchHdf5ScalarStringPrefix(
+    LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath,
+    keel::usize& outConsumedSteps,
+    keel::String& outDisplayName,
+    keel::String& outUtf8,
+    keel::Array<InspectAttribute>& outAttrs
+);
 [[nodiscard]] InspectNodeSnapshot ComputeHdf5Node(
     LoadedTarget& target,
     keel::ArrayRef<InspectStep> subPath

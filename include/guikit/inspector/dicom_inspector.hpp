@@ -53,6 +53,13 @@ public:
     [[nodiscard]] bool ShowTagsPanel() const noexcept { return m_showTagsPanel; }
     void SetShowTagsPanel(bool show) noexcept { m_showTagsPanel = show; }
 
+    void OpenFind() noexcept {
+        m_showTagsPanel = true;
+        m_tagFilterOpen = true;
+        m_pendingTagFilterFocus = true;
+    }
+    [[nodiscard]] bool IsFindOpen() const noexcept { return m_tagFilterOpen; }
+
     [[nodiscard]] const ImageViewParams& ViewParams() const noexcept { return m_imgParams; }
 
 private:
@@ -60,6 +67,8 @@ private:
     keel::u32 m_sliceIndex = 0u;
     bool m_showToneSidebar = false;
     bool m_showTagsPanel = true;
+    bool m_tagFilterOpen = false;
+    bool m_pendingTagFilterFocus = false;
     bool m_windowInitializedForTarget = false;
     keel::f32 m_tagsSplitRatio = 0.64f;
     keel::String m_tagFilter{};

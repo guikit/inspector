@@ -33,6 +33,7 @@ struct DataInspectorOptions {
     bool showCloseButton = false;
     bool isFullscreen = false;
     InspectorEditMode editMode = InspectorEditMode::ReadOnlyToggleable;
+    FindBarMode findBarMode = FindBarMode::InlineBar;
     AxisSize width{SizeMode::Stretch};
     AxisSize height{SizeMode::Stretch};
     Border border{.width = 0.0f, .radius = 0.0f};

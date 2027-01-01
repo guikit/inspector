@@ -139,6 +139,8 @@ void HexInspector::ResetForTarget() noexcept {
     m_activeSearch = ActiveSearchState{};
     m_searchStatus.clear();
     m_selectedInterpRow = -1;
+    m_pendingFindFocus = false;
+    m_pendingGotoFocus = false;
 }
 
 void HexInspector::CancelSearch() noexcept {
@@ -492,17 +494,7 @@ void HexInspector::StepSearch(
 }
 
 void HexInspector::RenderToolbarControls(ToolbarScope& tb, Context& ui) {
-    tb.Toggle(m_gotoOpen, {
-        .text = "Go to Offset",
-        .icon = Icon::ArrowRight(),
-        .tooltip = ui.FormatTooltip("Jump to hex (0x...) or decimal byte offset", KeyAction::GoToLine)
-    });
-    tb.Toggle(m_searchOpen, {
-        .text = "Find",
-        .icon = Icon::Search(),
-        .tooltip = ui.FormatTooltip("Search Hex bytes or ASCII text", KeyAction::Find)
-    });
-    tb.Separator();
+    keel::discard(ui);
     tb.Option(m_bigEndian, false, {
         .text = "LE",
         .tooltip = "Interpret multi-byte numbers as Little-Endian"
@@ -550,26 +542,22 @@ void HexInspector::Render(
     const keel::u64 totalRows = totalBytes > 0u ? ((totalBytes + kBytesPerRow - 1u) / kBytesPerRow) : 0u;
 
     if (m_activeSearch.active) {
-        if (ui.ConsumeAction(KeyAction::Cancel)) {
-            CancelSearch();
-        } else {
-            StepSearch(ui, source, rootUri, path);
-        }
+        StepSearch(ui, source, rootUri, path);
     }
 
-    if (!ui.WantsTextInput()) {
-        if (ui.ConsumeAction(KeyAction::GoToLine)) {
-            m_gotoOpen = !m_gotoOpen;
-        }
-        if (ui.ConsumeAction(KeyAction::Find)) {
-            m_searchOpen = !m_searchOpen;
-        }
-        if (m_searchOpen && !m_searchInput.empty()) {
-            if (ui.ConsumeAction(KeyAction::FindNext)) {
-                keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
-            } else if (ui.ConsumeAction(KeyAction::FindPrev)) {
-                keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
-            }
+    if (ui.ConsumeAction(KeyAction::Find)) {
+        m_searchOpen = true;
+        m_gotoOpen = false;
+        m_pendingFindFocus = true;
+    } else if (ui.ConsumeAction(KeyAction::GoToLine)) {
+        m_gotoOpen = true;
+        m_searchOpen = false;
+        m_pendingGotoFocus = true;
+    } else if (m_searchOpen && !m_searchInput.empty()) {
+        if (ui.ConsumeAction(KeyAction::FindNext)) {
+            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
+        } else if (ui.ConsumeAction(KeyAction::FindPrev)) {
+            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
         }
     }
 
@@ -655,121 +643,6 @@ void HexInspector::Render(
                 .tooltip = "Copy selected bytes as printable ASCII"
             }).clicked) {
             copySelectedBytes(2);
-        }
-    }
-
-    if (m_gotoOpen) {
-        auto bar = Row(ui, {
-            .gap = 8.0f,
-            .padding = Padding::Symmetric(10.0f, 5.0f),
-            .align = Alignment::Center,
-            .width = SizeMode::Stretch,
-            .height = SizeMode::Fit
-        });
-        keel::discard(bar);
-
-        Text(ui, "Offset:", {.role = TextRole::LabelSmall, .variant = UiVariant::Muted});
-        const Response inp = InputField(ui, m_gotoInput, {
-            .placeholder = "0x1A40 or 6720",
-            .clearable = true,
-            .size = UiSize::Sm,
-            .width = AxisSize::Fixed(180.0f)
-        });
-        const bool jumpClicked = Button(ui, "Jump", {
-            .size = UiSize::Sm,
-            .style = ButtonStyle::Soft,
-            .variant = UiVariant::Primary
-        }).clicked;
-        if (inp.submitted || jumpClicked) {
-            keel::u64 targetOff = 0u;
-            if (ParseOffsetText(m_gotoInput.as_ref(), targetOff)) {
-                JumpToOffset(targetOff, totalBytes);
-            }
-        }
-        Spacer(ui);
-        if (Button(ui, "", {
-                .icon = Icon::Close(),
-                .size = UiSize::Sm,
-                .style = ButtonStyle::Ghost
-            }).clicked) {
-            m_gotoOpen = false;
-        }
-    }
-
-    if (m_searchOpen) {
-        auto bar = Row(ui, {
-            .gap = 6.0f,
-            .padding = Padding::Symmetric(10.0f, 5.0f),
-            .align = Alignment::Center,
-            .width = SizeMode::Stretch,
-            .height = SizeMode::Fit
-        });
-        keel::discard(bar);
-
-        if (Button(ui, "Hex", {
-                .size = UiSize::Sm,
-                .style = m_searchMode == HexSearchMode::Hex ? ButtonStyle::Soft : ButtonStyle::Ghost,
-                .variant = m_searchMode == HexSearchMode::Hex ? UiVariant::Primary : UiVariant::Default
-            }).clicked) {
-            m_searchMode = HexSearchMode::Hex;
-        }
-        if (Button(ui, "ASCII", {
-                .size = UiSize::Sm,
-                .style = m_searchMode == HexSearchMode::Ascii ? ButtonStyle::Soft : ButtonStyle::Ghost,
-                .variant = m_searchMode == HexSearchMode::Ascii ? UiVariant::Primary : UiVariant::Default
-            }).clicked) {
-            m_searchMode = HexSearchMode::Ascii;
-        }
-
-        const Response sres = InputField(ui, m_searchInput, {
-            .placeholder = m_searchMode == HexSearchMode::Hex
-                ? "Hex bytes (e.g. 89 50 4E 47)..."
-                : "ASCII / UTF-8 text...",
-            .prefix = Icon::Search(),
-            .blurOnSubmit = false,
-            .clearable = true,
-            .size = UiSize::Sm,
-            .width = AxisSize::Fixed(260.0f)
-        });
-        if (sres.submitted) {
-            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
-        }
-        if (Button(ui, "Prev", {
-                .tooltip = ui.FormatTooltip("Previous match", KeyAction::FindPrev),
-                .disabled = m_activeSearch.active,
-                .size = UiSize::Sm,
-                .style = ButtonStyle::Ghost
-            }).clicked) {
-            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
-        }
-        if (Button(ui, "Next", {
-                .tooltip = ui.FormatTooltip("Next match", KeyAction::FindNext),
-                .disabled = m_activeSearch.active,
-                .size = UiSize::Sm,
-                .style = ButtonStyle::Soft
-            }).clicked) {
-            keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
-        }
-        if (m_activeSearch.active) {
-            if (Button(ui, "Cancel", {
-                    .tooltip = ui.FormatTooltip("Cancel active scan", KeyAction::Cancel),
-                    .size = UiSize::Sm,
-                    .style = ButtonStyle::Soft,
-                    .variant = UiVariant::Warning
-                }).clicked) {
-                CancelSearch();
-            }
-        }
-        if (!m_searchStatus.empty()) {
-            Text(ui, m_searchStatus.as_ref(), {.role = TextRole::CodeSmall, .variant = UiVariant::Muted});
-        }
-        Spacer(ui);
-        if (Button(ui, "", {
-                .icon = Icon::Close(),
-                .size = UiSize::Sm,
-                .style = ButtonStyle::Ghost
-            }).clicked) {
-            m_searchOpen = false;
         }
     }
 
@@ -891,7 +764,182 @@ void HexInspector::Render(
         };
 
         gridOpts.onCopyRequested = [&]() { copySelectedBytes(0); };
+
+        const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+        const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
+        const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+        if (persistentFind && !m_gotoOpen) {
+            m_searchOpen = true;
+        }
+
+        auto renderFindOrGoToBar = [&]() {
+            const Padding ovMargin(8.0f, 30.0f, 18.0f, 8.0f);
+            const keel::f32 gridW = m_grid.LastGridBounds().w;
+
+            if (m_searchOpen) {
+                const bool reqFocus = m_pendingFindFocus;
+                m_pendingFindFocus = false;
+
+                FindBarToggle toggles[2] = {
+                    {
+                        .text = "Hex",
+                        .tooltip = "Hex byte pattern (e.g. 89 50 4E 47)",
+                        .active = (m_searchMode == HexSearchMode::Hex),
+                        .square = false
+                    },
+                    {
+                        .text = "Txt",
+                        .tooltip = "ASCII / UTF-8 literal substring",
+                        .active = (m_searchMode == HexSearchMode::Ascii),
+                        .square = false
+                    }
+                };
+
+                auto evalStatus = [&](bool qChanged, keel::i32 clickedToggle) -> FindBarStatus {
+                    if (clickedToggle == 0) {
+                        m_searchMode = HexSearchMode::Hex;
+                        m_searchStatus.clear();
+                    } else if (clickedToggle == 1) {
+                        m_searchMode = HexSearchMode::Ascii;
+                        m_searchStatus.clear();
+                    }
+                    if (qChanged) {
+                        if (m_activeSearch.active) {
+                            CancelSearch();
+                        }
+                        m_searchStatus.clear();
+                    }
+
+                    keel::StringRef stText = "0/0";
+                    UiVariant stVar = UiVariant::Secondary;
+                    if (m_activeSearch.active) {
+                        const keel::u64 tot = m_activeSearch.totalBytes > 0u ? m_activeSearch.totalBytes : 1u;
+                        const keel::f64 pct = 100.0 * keel::as<keel::f64>(keel::min(tot, m_activeSearch.scannedBytes)) /
+                                              keel::as<keel::f64>(tot);
+                        stText = ui.Format("{:.0f}%", pct);
+                    } else if (m_searchStatus.as_ref().starts_with("Match")) {
+                        stText = ui.Format("0x{:X}", SelectedOffset());
+                    } else if (m_searchStatus.as_ref().starts_with("No match") ||
+                               m_searchStatus.as_ref().starts_with("Invalid")) {
+                        stText = "0/0";
+                        stVar = UiVariant::Danger;
+                    }
+                    const bool canStep = !m_searchInput.empty() && !m_activeSearch.active && totalBytes > 0u;
+                    return FindBarStatus{
+                        .text = stText,
+                        .variant = stVar,
+                        .canPrev = canStep,
+                        .canNext = canStep
+                    };
+                };
+
+                const FindBarResult fo = FindBar(ui, m_searchInput, {
+                    .mode = effFindMode,
+                    .inFlowContainer = !isOverlayMode,
+                    .placeholder = m_searchMode == HexSearchMode::Hex
+                        ? "Find hex (89 50)..."
+                        : "Find text...",
+                    .toggles = keel::ArrayRef<FindBarToggle>(toggles, 2u),
+                    .evaluateStatus = evalStatus,
+                    .statusWidthDp = 58.0f,
+                    .hostFocusId = m_grid.LastGridId(),
+                    .requestFocus = reqFocus,
+                    .hostMargin = ovMargin,
+                    .availableHostWidth = isOverlayMode ? gridW : 0.0f,
+                    .size = UiSize::Xs
+                });
+
+                if (fo.nextRequested && !m_searchInput.empty()) {
+                    keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, true));
+                } else if (fo.prevRequested && !m_searchInput.empty()) {
+                    keel::discard(StartSearch(ui, source, rootUri, path, totalBytes, false));
+                }
+
+                if (persistentFind) {
+                    if (fo.blurRequested && m_grid.LastGridId().IsValid()) {
+                        ui.RequestFocus(m_grid.LastGridId(), FocusReason::Keyboard);
+                    } else if (m_activeSearch.active && ui.ConsumeAction(KeyAction::Cancel)) {
+                        CancelSearch();
+                    }
+                } else if (fo.closeRequested || ui.ConsumeAction(KeyAction::Cancel)) {
+                    if (m_activeSearch.active && !fo.closeRequested) {
+                        CancelSearch();
+                    } else {
+                        CancelSearch();
+                        m_searchOpen = false;
+                        FindBarResult foMut = fo;
+                        foMut.DetachFromParent();
+                        if (m_grid.LastGridId().IsValid()) {
+                            ui.RequestFocus(m_grid.LastGridId(), FocusReason::Keyboard);
+                        }
+                        ui.RequestRepaint(2);
+                    }
+                }
+            } else if (m_gotoOpen) {
+                const bool reqFocus = m_pendingGotoFocus;
+                m_pendingGotoFocus = false;
+
+                const GoToBarResult go = GoToBar(ui, m_gotoInput, {
+                    .mode = effFindMode,
+                    .inFlowContainer = !isOverlayMode,
+                    .label = "Offset:",
+                    .placeholder = "0x1A40 or 6720",
+                    .inputWidthDp = 128.0f,
+                    .hostFocusId = m_grid.LastGridId(),
+                    .requestFocus = reqFocus,
+                    .hostMargin = ovMargin,
+                    .availableHostWidth = isOverlayMode ? gridW : 0.0f,
+                    .size = UiSize::Xs
+                });
+
+                if (go.submitted) {
+                    keel::u64 targetOff = 0u;
+                    if (ParseOffsetText(m_gotoInput.as_ref(), targetOff)) {
+                        JumpToOffset(targetOff, totalBytes);
+                        m_gotoOpen = false;
+                        if (persistentFind) {
+                            m_searchOpen = true;
+                        }
+                        GoToBarResult goMut = go;
+                        goMut.DetachFromParent();
+                        if (m_grid.LastGridId().IsValid()) {
+                            ui.RequestFocus(m_grid.LastGridId(), FocusReason::Keyboard);
+                        }
+                        ui.RequestRepaint(2);
+                    }
+                } else if (go.closeRequested || ui.ConsumeAction(KeyAction::Cancel)) {
+                    m_gotoOpen = false;
+                    if (persistentFind) {
+                        m_searchOpen = true;
+                    }
+                    GoToBarResult goMut = go;
+                    goMut.DetachFromParent();
+                    if (m_grid.LastGridId().IsValid()) {
+                        ui.RequestFocus(m_grid.LastGridId(), FocusReason::Keyboard);
+                    }
+                    ui.RequestRepaint(2);
+                }
+            }
+        };
+
+        auto gridHost = Box(ui, {
+            .direction = FlexDirection::Column,
+            .gap = 0.0f,
+            .width = SizeMode::Stretch,
+            .height = SizeMode::Stretch,
+            .clipChildren = true
+        });
+        keel::discard(gridHost);
+
+        if (!isOverlayMode) {
+            renderFindOrGoToBar();
+        }
+
         m_grid.Render(ui, gridOpts);
+
+        if (isOverlayMode) {
+            renderFindOrGoToBar();
+        }
     };
 
     auto renderInterpreter = [&]() {

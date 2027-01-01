@@ -76,6 +76,14 @@ public:
     void SetSplitRatio(keel::f32 ratio) noexcept { m_splitRatio = ratio; }
 
     [[nodiscard]] TextInspector& SourceEditor() noexcept { return m_sourceEditor; }
+    void OpenFind() noexcept {
+        if (m_subMode == MarkdownSubMode::Preview ||
+            (m_subMode == MarkdownSubMode::Split && m_preferPreviewInSplit)) {
+            m_pendingPreviewFind = true;
+        } else {
+            m_sourceEditor.Controller().OpenFind();
+        }
+    }
 
 private:
     InspectTextSession m_ownedSession{};
@@ -83,6 +91,10 @@ private:
     MarkdownSubMode m_subMode = MarkdownSubMode::Preview;
     keel::f32 m_splitRatio = 0.50f;
     keel::f32 m_previewZoom = 1.0f;
+    bool m_pendingPreviewFind = false;
+    bool m_lastPreviewFocused = false;
+    bool m_lastPreviewSearchOpen = false;
+    bool m_preferPreviewInSplit = false;
     keel::String m_targetKey{};
 };
 

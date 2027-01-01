@@ -251,7 +251,8 @@ public:
         keel::ArrayRef<InspectTableColumn> columns,
         keel::u64 rowCount,
         keel::ArrayRef<keel::String> rowMajorCells,
-        keel::ArrayRef<InspectAttribute> attributes = {}
+        keel::ArrayRef<InspectAttribute> attributes = {},
+        bool writable = false
     );
 
     /// Registers a planar `f32` multi-channel signal `[ch * totalFrames + frame]`.

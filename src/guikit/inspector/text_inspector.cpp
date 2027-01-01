@@ -76,6 +76,8 @@ void TextInspector::ResetForTarget() noexcept {
     m_controller.CloseOverlays();
     m_controller.ScrollToTop();
     m_windowJumpInput.clear();
+    m_lastEditorFocused = false;
+    m_lastSearchOpen = false;
     m_ownedSession.Reset();
 }
 
@@ -127,44 +129,7 @@ void TextInspector::RenderToolbarControls(
                 keel::discard(session.Document().Redo());
             }
         }
-        tb.Separator();
     }
-
-    if (tb.Action({
-            .text = "Find",
-            .icon = Icon::Search(),
-            .tooltip = ui.FormatTooltip("Find in document", KeyAction::Find)
-        }).clicked) {
-        m_controller.OpenFind();
-    }
-    if (session.IsEditingEnabled()) {
-        if (tb.Action({
-                .text = "Replace",
-                .tooltip = ui.FormatTooltip("Find and Replace", KeyAction::Replace)
-            }).clicked) {
-            m_controller.OpenReplace();
-        }
-    }
-    if (tb.Action({
-            .text = "Go to Line",
-            .tooltip = ui.FormatTooltip("Jump to line number", KeyAction::GoToLine)
-        }).clicked) {
-        m_controller.OpenGoToLine();
-    }
-
-    tb.Separator();
-    tb.Toggle(m_wordWrap, {
-        .text = "Wrap",
-        .tooltip = "Toggle soft word wrapping"
-    });
-    tb.Toggle(m_showMinimap, {
-        .text = "Minimap",
-        .tooltip = "Toggle syntax-colored overview minimap"
-    });
-    tb.Toggle(m_showWhitespace, {
-        .text = "WS",
-        .tooltip = "Show spaces, tabs, and line breaks"
-    });
 }
 
 void TextInspector::Render(
@@ -187,12 +152,15 @@ void TextInspector::RenderWithSession(
     const InspectTextMeta& meta,
     InspectTextSession& session,
     InspectorEditMode editMode,
-    bool showInternalToolbar
+    bool showInternalToolbar,
+    bool captureUnfocusedShortcuts
 ) {
     keel::String key = FormatInspectPathKey(rootUri, path);
     if (m_targetKey != key) {
         m_controller.CloseOverlays();
         m_controller.ScrollToTop();
+        m_lastEditorFocused = false;
+        m_lastSearchOpen = false;
         m_targetKey = keel::move(key);
     }
 
@@ -208,7 +176,10 @@ void TextInspector::RenderWithSession(
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
     keel::discard(root);
 
-    if (showInternalToolbar) {
+    const bool hasEditToolbar = showInternalToolbar &&
+                                session.IsSourceWritable() &&
+                                editMode != InspectorEditMode::ReadOnly;
+    if (hasEditToolbar) {
         auto tb = Toolbar(ui, {.style = ToolbarStyle::Header, .size = UiSize::Sm});
         RenderToolbarControls(tb, ui, source, rootUri, path, session, editMode);
         if (session.IsDirty()) {
@@ -335,6 +306,7 @@ void TextInspector::RenderWithSession(
     edOpts.allowZoom = true;
     edOpts.syntax = syntax;
     edOpts.size = UiSize::Md;
+    edOpts.toolbarSize = UiSize::Xs;
     edOpts.width = SizeMode::Stretch;
     edOpts.height = SizeMode::Stretch;
     edOpts.style = FieldStyle::Borderless;
@@ -350,9 +322,35 @@ void TextInspector::RenderWithSession(
     edOpts.matchBrackets = true;
     edOpts.controller = m_controller;
 
+    if (captureUnfocusedShortcuts && !m_lastEditorFocused) {
+        if (ui.ConsumeAction(KeyAction::Find)) {
+            m_controller.OpenFind();
+        } else if (session.IsEditingEnabled() && ui.ConsumeAction(KeyAction::Replace)) {
+            m_controller.OpenReplace();
+        } else if (ui.ConsumeAction(KeyAction::GoToLine)) {
+            m_controller.OpenGoToLine();
+        }
+    }
+
     const CodeEditorResponse edRes = edOpts.readOnly
         ? CodeEditor(ui, static_cast<const TextDocument&>(session.Document()), edOpts)
         : CodeEditor(ui, session.Document(), edOpts);
+
+    m_lastEditorFocused = edRes.focused;
+    m_lastSearchOpen = edRes.searchOpen;
+
+    if (captureUnfocusedShortcuts && !edRes.focused) {
+        if (ui.ConsumeAction(KeyAction::Find)) {
+            m_controller.OpenFind();
+            ui.RequestRepaint(2);
+        } else if (session.IsEditingEnabled() && ui.ConsumeAction(KeyAction::Replace)) {
+            m_controller.OpenReplace();
+            ui.RequestRepaint(2);
+        } else if (ui.ConsumeAction(KeyAction::GoToLine)) {
+            m_controller.OpenGoToLine();
+            ui.RequestRepaint(2);
+        }
+    }
 
     // Rich editor status bar
     {

@@ -226,6 +226,56 @@ bool OpenMatTarget(LoadedTarget& target) {
 #endif
 }
 
+bool MatchMatScalarStringPrefix(
+    LoadedTarget& target,
+    keel::ArrayRef<InspectStep> subPath,
+    keel::usize& outConsumedSteps,
+    keel::String& outDisplayName,
+    keel::String& outUtf8
+) {
+    outConsumedSteps = 0u;
+    outDisplayName.clear();
+    outUtf8.clear();
+#if defined(GUIKIT_INSPECTOR_HAS_MATFILE)
+    if (subPath.empty() || subPath[0].kind != InspectStepKind::Child) {
+        return false;
+    }
+    const auto* topArr = EnsureMatTopVar(target, subPath[0].name.as_ref());
+    if (!topArr) {
+        return false;
+    }
+    for (keel::usize len = 1u; len <= subPath.size(); ++len) {
+        if (subPath[len - 1u].kind == InspectStepKind::Cell) {
+            break;
+        }
+        keel::Optional<keel::usize> elemIdx{};
+        const auto* arr = TraverseMatSubPath(*topArr, subPath.slice(1u, len - 1u), elemIdx);
+        if (!arr) {
+            break;
+        }
+        if (elemIdx.has_value()) {
+            continue;
+        }
+        if (arr->kind == keel::matfile::MatClass::Char &&
+            arr->dims.size() <= 2u &&
+            arr->rows() == 1u &&
+            !arr->is_empty()) {
+            outConsumedSteps = len;
+            outDisplayName = subPath[len - 1u].kind == InspectStepKind::Child
+                ? subPath[len - 1u].name.clone()
+                : keel::format("[{}]", subPath[len - 1u].index + 1u);
+            outUtf8 = arr->to_utf8();
+            return true;
+        }
+    }
+    return false;
+#else
+    keel::discard(target);
+    keel::discard(subPath);
+    return false;
+#endif
+}
+
 InspectNodeSnapshot ComputeMatNode(
     LoadedTarget& target,
     keel::ArrayRef<InspectStep> subPath

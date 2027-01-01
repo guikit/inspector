@@ -57,6 +57,7 @@ InspectStep InspectStep::Clone() const {
     out.kind = kind;
     out.name = name.clone();
     out.index = index;
+    out.coords = coords.clone();
     return out;
 }
 
@@ -66,6 +67,17 @@ bool InspectStep::operator==(const InspectStep& other) const noexcept {
     }
     if (kind == InspectStepKind::Index) {
         return index == other.index;
+    }
+    if (kind == InspectStepKind::Cell) {
+        if (coords.size() != other.coords.size()) {
+            return false;
+        }
+        for (keel::usize i = 0u; i < coords.size(); ++i) {
+            if (coords[i] != other.coords[i]) {
+                return false;
+            }
+        }
+        return true;
     }
     return name == other.name;
 }
@@ -100,6 +112,16 @@ keel::String FormatInspectPathKey(keel::StringRef rootUri, keel::ArrayRef<Inspec
         }
         if (path[i].kind == InspectStepKind::Child) {
             key.append(path[i].name.as_ref());
+        } else if (path[i].kind == InspectStepKind::Cell) {
+            key.append("@[");
+            char buf[32]{};
+            for (keel::usize d = 0u; d < path[i].coords.size(); ++d) {
+                if (d > 0u) {
+                    key.push_back(',');
+                }
+                key.append(keel::format_u64_to(path[i].coords[d], buf));
+            }
+            key.push_back(']');
         } else {
             char buf[32]{};
             const keel::StringRef num = keel::format_u64_to(path[i].index, buf);

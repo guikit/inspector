@@ -49,8 +49,16 @@ public:
     [[nodiscard]] ContainerInspectorTab ActiveTab() const noexcept { return m_tab; }
     void SetActiveTab(ContainerInspectorTab tab) noexcept { m_tab = tab; }
 
+    void OpenFind() noexcept {
+        m_filterOpen = true;
+        m_pendingFilterFocus = true;
+    }
+    [[nodiscard]] bool IsFindOpen() const noexcept { return m_filterOpen; }
+
 private:
     ContainerInspectorTab m_tab = ContainerInspectorTab::Items;
+    bool m_filterOpen = false;
+    bool m_pendingFilterFocus = false;
     keel::String m_filterQuery{};
     keel::i32 m_selectedItemRow = -1;
     keel::i32 m_selectedAttrRow = -1;
