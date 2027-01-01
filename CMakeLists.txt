@@ -21,7 +21,12 @@ option(GUIKIT_INSPECTOR_WITH_AUDIOFILE "Enable keel::audiofile format support (W
 option(GUIKIT_INSPECTOR_WITH_DICOM "Enable keel::dicom format support (DICOM medical/industrial)" ON)
 option(GUIKIT_INSPECTOR_WITH_CSV "Enable keel::csv format support (CSV/TSV)" ON)
 option(GUIKIT_INSPECTOR_WITH_XLS "Enable keel::xls format support (XLS/XLSX)" ON)
-option(GUIKIT_INSPECTOR_WITH_AUDIODEVICE "Enable keel::audiodevice live audio preview playback" ON)
+if (EMSCRIPTEN)
+    set(_GUIKIT_INSPECTOR_DEFAULT_AUDIODEVICE OFF)
+else()
+    set(_GUIKIT_INSPECTOR_DEFAULT_AUDIODEVICE ON)
+endif()
+option(GUIKIT_INSPECTOR_WITH_AUDIODEVICE "Enable keel::audiodevice live audio preview playback" ${_GUIKIT_INSPECTOR_DEFAULT_AUDIODEVICE})
 
 if (GUIKIT_INSPECTOR_BUILD_TESTS)
     enable_testing()
