@@ -54,6 +54,7 @@ void DicomInspector::RenderToolbarControls(
     const InspectImageMeta& meta
 ) {
     if (!meta.presets.empty()) {
+        tb.Separator();
         for (keel::usize i = 0u; i < meta.presets.size(); ++i) {
             const auto& p = meta.presets[i];
             if (tb.Action({
@@ -68,18 +69,13 @@ void DicomInspector::RenderToolbarControls(
                 ApplyWindowLevel(p.windowWidth, p.windowCenter);
             }
         }
-        tb.Separator();
     }
 
-    tb.Toggle(m_showToneSidebar, {
-        .text = "Tone",
-        .icon = Icon::PanelLeft(),
-        .tooltip = "Toggle Histogram & manual Window/Level sidebar"
-    });
+    tb.Separator();
     tb.Toggle(m_showTagsPanel, {
-        .text = "DICOM Tags",
         .icon = Icon::PanelRight(),
-        .tooltip = "Toggle searchable DICOM (gggg,eeee) dataset drawer"
+        .square = true,
+        .tooltip = "Toggle searchable DICOM (gggg,eeee) dataset sidebar"
     });
 }
 
@@ -129,11 +125,6 @@ void DicomInspector::Render(
 
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
     keel::discard(root);
-
-    if (showInternalToolbar) {
-        auto tb = Toolbar(ui, {.style = ToolbarStyle::Header, .size = UiSize::Sm});
-        RenderToolbarControls(tb, meta);
-    }
 
     {
         auto strip = Row(ui, {
@@ -214,8 +205,18 @@ void DicomInspector::Render(
         }
     }
 
+    auto dicomToolbarSlot = [&](ToolbarScope& tb) {
+        if (showInternalToolbar) {
+            RenderToolbarControls(tb, meta);
+        }
+    };
+
     auto renderRadiograph = [&]() {
         if (!m_hasPlane) {
+            if (showInternalToolbar) {
+                auto tb = Toolbar(ui, {.style = ToolbarStyle::Header, .size = UiSize::Sm});
+                RenderToolbarControls(tb, meta);
+            }
             EmptyState(ui, {
                 .title = pending ? "Decoding DICOM slice..." : "No pixel data in DICOM dataset",
                 .description = "Inspect DICOM tags on the right",
@@ -224,10 +225,13 @@ void DicomInspector::Render(
             return;
         }
         ImageViewOptions ivOpts{};
-        ivOpts.showSidebar = m_showToneSidebar;
+        ivOpts.showSidebar = true;
+        ivOpts.sidebarCollapsible = true;
+        ivOpts.sidebarInitiallyCollapsed = !m_showToneSidebar;
         ivOpts.sidebarWidth = 268.0f;
         ivOpts.showTopToolbar = true;
         ivOpts.toolbarSize = UiSize::Sm;
+        ivOpts.extraToolbarControls = dicomToolbarSlot;
         ivOpts.showStatusBar = true;
         ivOpts.width = SizeMode::Stretch;
         ivOpts.height = SizeMode::Stretch;

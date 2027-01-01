@@ -635,58 +635,88 @@ void DataInspector::Render(
             }
         }
 
-        InspectViewMask effectiveChoices = m_snapshot.viewMask;
-        if (HasInspectView(effectiveChoices, InspectViewMask::Dicom)) {
-            effectiveChoices &= ~InspectViewMask::Image;
-        }
-        if (m_hasSnapshot && m_snapshot.ok && CountInspectViews(effectiveChoices) >= 2u) {
+        if (m_hasSnapshot && m_snapshot.ok) {
+            struct ViewChoice {
+                InspectViewMode mode;
+                keel::StringRef label;
+                bool matchesCurrent;
+            };
+            keel::StaticArray<ViewChoice, 9> choices{};
+            keel::StaticArray<keel::StringRef, 9> choiceLabels{};
+            keel::usize choiceCount = 0u;
             const InspectNodeKind eff = EffectiveViewKind();
-            auto viewBtn = [&](bool activeCond, InspectViewMode vm, keel::StringRef lbl) {
-                if (Button(ui, lbl, {
-                        .size = UiSize::Sm,
-                        .style = activeCond ? ButtonStyle::Soft : ButtonStyle::Ghost,
-                        .variant = activeCond ? UiVariant::Primary : UiVariant::Default
-                    }).clicked) {
-                    m_viewMode = vm;
-                    if (vm != InspectViewMode::Signal) {
-                        StopSignalPlaybackIfAllocated();
-                    }
+
+            auto pushChoice = [&](InspectViewMode vm, keel::StringRef lbl, bool matches) {
+                if (choiceCount < 9u) {
+                    choices[choiceCount] = ViewChoice{vm, lbl, matches};
+                    choiceLabels[choiceCount] = lbl;
+                    ++choiceCount;
                 }
             };
 
             if (m_snapshot.CanViewAs(InspectViewMask::Figure)) {
-                viewBtn(eff == InspectNodeKind::Figure, InspectViewMode::Figure, "Figure");
+                pushChoice(InspectViewMode::Figure, "Figure", eff == InspectNodeKind::Figure);
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Dicom)) {
-                viewBtn(eff == InspectNodeKind::Dicom, InspectViewMode::Dicom, "DICOM");
+                pushChoice(InspectViewMode::Dicom, "DICOM", eff == InspectNodeKind::Dicom);
             } else if (m_snapshot.CanViewAs(InspectViewMask::Image)) {
-                viewBtn(eff == InspectNodeKind::Image, InspectViewMode::Image, "Image");
+                pushChoice(InspectViewMode::Image, "Image", eff == InspectNodeKind::Image);
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Signal)) {
-                viewBtn(eff == InspectNodeKind::Signal, InspectViewMode::Signal, "Signal");
+                pushChoice(InspectViewMode::Signal, "Signal", eff == InspectNodeKind::Signal);
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Markdown)) {
-                viewBtn(eff == InspectNodeKind::Markdown, InspectViewMode::Markdown, "Markdown");
+                pushChoice(InspectViewMode::Markdown, "Markdown", eff == InspectNodeKind::Markdown);
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Tensor)) {
-                viewBtn(
-                    eff == InspectNodeKind::Tensor || eff == InspectNodeKind::Table,
+                pushChoice(
                     InspectViewMode::Tensor,
-                    m_snapshot.tensor.isTable || m_snapshot.kind == InspectNodeKind::Table ? "Table" : "Grid"
+                    m_snapshot.tensor.isTable || m_snapshot.kind == InspectNodeKind::Table ? "Table" : "Grid",
+                    eff == InspectNodeKind::Tensor || eff == InspectNodeKind::Table
                 );
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Container)) {
-                viewBtn(
-                    eff == InspectNodeKind::Container,
+                pushChoice(
                     InspectViewMode::Container,
-                    m_snapshot.children.empty() ? "Metadata" : "Items"
+                    m_snapshot.children.empty() ? "Metadata" : "Items",
+                    eff == InspectNodeKind::Container
                 );
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Text)) {
-                viewBtn(eff == InspectNodeKind::Text, InspectViewMode::Text, "Text");
+                pushChoice(InspectViewMode::Text, "Text", eff == InspectNodeKind::Text);
             }
             if (m_snapshot.CanViewAs(InspectViewMask::Hex)) {
-                viewBtn(eff == InspectNodeKind::Binary, InspectViewMode::Hex, "Hex");
+                pushChoice(InspectViewMode::Hex, "Hex", eff == InspectNodeKind::Binary);
+            }
+            if (choiceCount == 0u) {
+                pushChoice(InspectViewMode::Auto, "Overview", true);
+            }
+
+            keel::i32 activeIdx = 0;
+            for (keel::usize ci = 0u; ci < choiceCount; ++ci) {
+                if (choices[ci].matchesCurrent) {
+                    activeIdx = keel::as<keel::i32>(ci);
+                    break;
+                }
+            }
+
+            if (Select(
+                    ui,
+                    activeIdx,
+                    keel::ArrayRef<keel::StringRef>(choiceLabels.data(), choiceCount),
+                    SelectOptions{
+                        .tooltip = "Active data representation",
+                        .size = UiSize::Sm,
+                        .width = AxisSize::Fixed(128.0f)
+                    }
+                ).changed) {
+                if (activeIdx >= 0 && keel::as<keel::usize>(activeIdx) < choiceCount) {
+                    const InspectViewMode nextVm = choices[keel::as<keel::usize>(activeIdx)].mode;
+                    m_viewMode = nextVm;
+                    if (nextVm != InspectViewMode::Signal) {
+                        StopSignalPlaybackIfAllocated();
+                    }
+                }
             }
         }
 

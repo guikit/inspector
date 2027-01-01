@@ -18,6 +18,7 @@ void ImageInspector::RenderToolbarControls(
     const InspectImageMeta& meta
 ) {
     if (meta.pageCount > 1u) {
+        tb.Separator();
         if (tb.Action({
                 .icon = Icon::ChevronLeft(),
                 .square = true,
@@ -28,7 +29,7 @@ void ImageInspector::RenderToolbarControls(
                 --m_pageIndex;
             }
         }
-        tb.Label(keel::format("Page {} / {}", m_pageIndex + 1u, meta.pageCount).as_ref(), false);
+        tb.Label(keel::format("{} / {}", m_pageIndex + 1u, meta.pageCount).as_ref(), false);
         if (tb.Action({
                 .icon = Icon::ChevronRight(),
                 .square = true,
@@ -39,14 +40,7 @@ void ImageInspector::RenderToolbarControls(
                 ++m_pageIndex;
             }
         }
-        tb.Separator();
     }
-
-    tb.Toggle(m_showSidebar, {
-        .text = "Tone & Histogram",
-        .icon = Icon::PanelLeft(),
-        .tooltip = "Toggle Histogram, Window/Level, Colormap & Auto-Window sidebar"
-    });
 }
 
 void ImageInspector::Render(
@@ -85,11 +79,6 @@ void ImageInspector::Render(
     auto root = Column(ui, {.gap = 0.0f, .width = SizeMode::Stretch, .height = SizeMode::Stretch});
     keel::discard(root);
 
-    if (showInternalToolbar) {
-        auto tb = Toolbar(ui, {.style = ToolbarStyle::Header, .size = UiSize::Sm});
-        RenderToolbarControls(tb, meta);
-    }
-
     if (!m_hasPlane) {
         EmptyState(ui, {
             .title = pending ? "Decoding image..." : "No image pixels available",
@@ -102,11 +91,20 @@ void ImageInspector::Render(
         return;
     }
 
+    auto pageSlot = [&](ToolbarScope& tb) {
+        if (showInternalToolbar) {
+            RenderToolbarControls(tb, meta);
+        }
+    };
+
     ImageViewOptions ivOpts{};
-    ivOpts.showSidebar = m_showSidebar;
+    ivOpts.showSidebar = true;
+    ivOpts.sidebarCollapsible = true;
+    ivOpts.sidebarInitiallyCollapsed = !m_showSidebar;
     ivOpts.sidebarWidth = 280.0f;
     ivOpts.showTopToolbar = true;
     ivOpts.toolbarSize = UiSize::Sm;
+    ivOpts.extraToolbarControls = pageSlot;
     ivOpts.showStatusBar = true;
     ivOpts.width = SizeMode::Stretch;
     ivOpts.height = SizeMode::Stretch;

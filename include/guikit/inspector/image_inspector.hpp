@@ -47,7 +47,7 @@ public:
 private:
     ImageViewParams m_imgParams{};
     keel::u32 m_pageIndex = 0u;
-    bool m_showSidebar = true;
+    bool m_showSidebar = false;
 
     keel::String m_targetKey{};
     keel::u64 m_syncedGen = 0u;
