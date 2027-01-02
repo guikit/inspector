@@ -90,8 +90,10 @@ void ContainerInspector::Render(
     }
 
     const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+    const FindBarPosition effFindPos = ResolveFindBarPosition(FindBarPosition::Auto, ui.GetZone());
     const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
     const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+    const bool isBottomBar = !isOverlayMode && IsFindBarBottom(effFindPos);
     if (persistentFind) {
         m_filterOpen = true;
     }
@@ -178,6 +180,7 @@ void ContainerInspector::Render(
 
         const FindBarResult fb = FindBar(ui, m_filterQuery, {
             .mode = effFindMode,
+            .position = effFindPos,
             .inFlowContainer = !isOverlayMode,
             .showNavButtons = false,
             .stretchInputInBar = true,
@@ -188,7 +191,7 @@ void ContainerInspector::Render(
             .statusWidthDp = 64.0f,
             .requestFocus = reqFocus,
             .hostMargin = Padding(8.0f, 34.0f, 16.0f, 8.0f),
-            .size = UiSize::Xs
+            .size = UiSize::Sm
         });
 
         if (persistentFind) {
@@ -205,10 +208,6 @@ void ContainerInspector::Render(
         }
     };
 
-    if (!isOverlayMode) {
-        renderFilterBar();
-    }
-
     auto tableHost = Box(ui, {
         .direction = FlexDirection::Column,
         .gap = 0.0f,
@@ -217,6 +216,10 @@ void ContainerInspector::Render(
         .clipChildren = true
     });
     keel::discard(tableHost);
+
+    if (!isOverlayMode && !isBottomBar) {
+        renderFilterBar();
+    }
 
     const keel::StringRef query = m_filterOpen ? m_filterQuery.as_ref().trim() : keel::StringRef{};
 
@@ -269,33 +272,35 @@ void ContainerInspector::Render(
             {.title = "Preview",    .flex = 2.0f, .minWidth = 140.0f}
         };
 
-        auto tbl = Table(ui, keel::ArrayRef<TableColumn>(cols, 5u), {
-            .totalRows = indices.size(),
-            .selectedRow = m_selectedItemRow,
-            .sortColumn = m_sortCol,
-            .sortDirection = m_sortDir,
-            .emptyText = "No matching nodes",
-            .size = UiSize::Sm,
-            .width = SizeMode::Stretch,
-            .height = SizeMode::Stretch,
-            .border = {.width = 0.0f}
-        });
+        {
+            auto tbl = Table(ui, keel::ArrayRef<TableColumn>(cols, 5u), {
+                .totalRows = indices.size(),
+                .selectedRow = m_selectedItemRow,
+                .sortColumn = m_sortCol,
+                .sortDirection = m_sortDir,
+                .emptyText = "No matching nodes",
+                .size = UiSize::Sm,
+                .width = SizeMode::Stretch,
+                .height = SizeMode::Stretch,
+                .border = {.width = 0.0f}
+            });
 
-        while (auto row = tbl.NextRow()) {
-            const auto& item = snapshot.children[indices[row.Index()]];
-            tbl.TextCell(item.name.as_ref());
-            tbl.TextCell(item.typeLabel.as_ref());
-            tbl.TextCell(item.dimsLabel.as_ref());
-            if (item.byteSize == 0u) {
-                tbl.TextCell("-");
-            } else {
-                const keel::String szStr = FormatHumanBytes(item.byteSize);
-                tbl.TextCell(ui.AllocString(szStr.as_ref()));
-            }
-            tbl.TextCell(item.preview.as_ref());
+            while (auto row = tbl.NextRow()) {
+                const auto& item = snapshot.children[indices[row.Index()]];
+                tbl.TextCell(item.name.as_ref());
+                tbl.TextCell(item.typeLabel.as_ref());
+                tbl.TextCell(item.dimsLabel.as_ref());
+                if (item.byteSize == 0u) {
+                    tbl.TextCell("-");
+                } else {
+                    const keel::String szStr = FormatHumanBytes(item.byteSize);
+                    tbl.TextCell(ui.AllocString(szStr.as_ref()));
+                }
+                tbl.TextCell(item.preview.as_ref());
 
-            if (row.DoubleClicked() && item.canDrill && onDrill) {
-                onDrill(item.step);
+                if (row.DoubleClicked() && item.canDrill && onDrill) {
+                    onDrill(item.step);
+                }
             }
         }
 
@@ -308,7 +313,7 @@ void ContainerInspector::Render(
                 onDrill(selItem.step);
             }
         }
-        if (isOverlayMode) {
+        if (isOverlayMode || isBottomBar) {
             renderFilterBar();
         }
         return;
@@ -382,7 +387,7 @@ void ContainerInspector::Render(
         }
     }
 
-    if (isOverlayMode) {
+    if (isOverlayMode || isBottomBar) {
         renderFilterBar();
     }
 }

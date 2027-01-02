@@ -1679,7 +1679,14 @@ void DataInspector::Render(
 ) {
     SyncSnapshot(ui, source);
 
-    auto findZone = ui.Zone({.findBarMode = opts.findBarMode});
+    ZoneOptions zOpts{};
+    if (opts.findBarMode != FindBarMode::Auto) {
+        zOpts.findBarMode = opts.findBarMode;
+    }
+    if (opts.findBarPosition != FindBarPosition::Auto) {
+        zOpts.findBarPosition = opts.findBarPosition;
+    }
+    auto findZone = ui.Zone(zOpts);
     keel::discard(findZone);
 
     auto frame = Box(ui, {

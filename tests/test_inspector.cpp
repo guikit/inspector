@@ -1483,6 +1483,19 @@ void TestDataInspectorMenuBarAndDomainExports() {
         KEEL_CHECK(pGrpInsp.Container().IsFindOpen());
         KEEL_CHECK(!ui.GetFocusedId().IsValid());
 
+        // 3) FindBarPosition::Bottom docks filter bar below table content
+        DataInspectorOptions bottomPersistOpts{};
+        bottomPersistOpts.findBarMode = FindBarMode::PersistentBar;
+        bottomPersistOpts.findBarPosition = FindBarPosition::Bottom;
+        DataInspector bGrpInsp{};
+        bGrpInsp.OpenTarget("mem://grp");
+        nc.ClearCaptured();
+        ui.BeginFrame(Vec2{1024.0f, 640.0f}, 1.0f);
+        bGrpInsp.Render(ui, src, bottomPersistOpts);
+        ui.EndFrame(nc);
+        KEEL_CHECK(bGrpInsp.Container().IsFindOpen());
+        KEEL_CHECK(nc.HasText("2/2"));
+
         // Async FileInspectSource >128-row CSV search streams tiles without false 0/0 and finds row 260
         const keel::String bigCsvPath = keel::format("{}/big_300_rows.csv", dir.as_ref());
         {

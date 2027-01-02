@@ -306,7 +306,7 @@ void TextInspector::RenderWithSession(
     edOpts.allowZoom = true;
     edOpts.syntax = syntax;
     edOpts.size = UiSize::Md;
-    edOpts.toolbarSize = UiSize::Xs;
+    edOpts.toolbarSize = UiSize::Sm;
     edOpts.width = SizeMode::Stretch;
     edOpts.height = SizeMode::Stretch;
     edOpts.style = FieldStyle::Borderless;

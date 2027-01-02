@@ -34,6 +34,7 @@ struct DataInspectorOptions {
     bool isFullscreen = false;
     InspectorEditMode editMode = InspectorEditMode::ReadOnlyToggleable;
     FindBarMode findBarMode = FindBarMode::InlineBar;
+    FindBarPosition findBarPosition = FindBarPosition::Top;
     AxisSize width{SizeMode::Stretch};
     AxisSize height{SizeMode::Stretch};
     Border border{.width = 0.0f, .radius = 0.0f};

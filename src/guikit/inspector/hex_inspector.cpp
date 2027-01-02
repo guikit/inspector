@@ -766,14 +766,16 @@ void HexInspector::Render(
         gridOpts.onCopyRequested = [&]() { copySelectedBytes(0); };
 
         const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+        const FindBarPosition effFindPos = ResolveFindBarPosition(FindBarPosition::Auto, ui.GetZone());
         const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
         const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+        const bool isBottomBar = !isOverlayMode && IsFindBarBottom(effFindPos);
         if (persistentFind && !m_gotoOpen) {
             m_searchOpen = true;
         }
 
         auto renderFindOrGoToBar = [&]() {
-            const Padding ovMargin(8.0f, 30.0f, 18.0f, 8.0f);
+            const Padding ovMargin(8.0f, 30.0f, 18.0f, 18.0f);
             const keel::f32 gridW = m_grid.LastGridBounds().w;
 
             if (m_searchOpen) {
@@ -835,6 +837,7 @@ void HexInspector::Render(
 
                 const FindBarResult fo = FindBar(ui, m_searchInput, {
                     .mode = effFindMode,
+                    .position = effFindPos,
                     .inFlowContainer = !isOverlayMode,
                     .placeholder = m_searchMode == HexSearchMode::Hex
                         ? "Find hex (89 50)..."
@@ -846,7 +849,7 @@ void HexInspector::Render(
                     .requestFocus = reqFocus,
                     .hostMargin = ovMargin,
                     .availableHostWidth = isOverlayMode ? gridW : 0.0f,
-                    .size = UiSize::Xs
+                    .size = UiSize::Sm
                 });
 
                 if (fo.nextRequested && !m_searchInput.empty()) {
@@ -881,15 +884,16 @@ void HexInspector::Render(
 
                 const GoToBarResult go = GoToBar(ui, m_gotoInput, {
                     .mode = effFindMode,
+                    .position = effFindPos,
                     .inFlowContainer = !isOverlayMode,
                     .label = "Offset:",
                     .placeholder = "0x1A40 or 6720",
-                    .inputWidthDp = 128.0f,
+                    .inputWidthDp = isOverlayMode ? 128.0f : 0.0f,
                     .hostFocusId = m_grid.LastGridId(),
                     .requestFocus = reqFocus,
                     .hostMargin = ovMargin,
                     .availableHostWidth = isOverlayMode ? gridW : 0.0f,
-                    .size = UiSize::Xs
+                    .size = UiSize::Sm
                 });
 
                 if (go.submitted) {
@@ -931,13 +935,13 @@ void HexInspector::Render(
         });
         keel::discard(gridHost);
 
-        if (!isOverlayMode) {
+        if (!isOverlayMode && !isBottomBar) {
             renderFindOrGoToBar();
         }
 
         m_grid.Render(ui, gridOpts);
 
-        if (isOverlayMode) {
+        if (isOverlayMode || isBottomBar) {
             renderFindOrGoToBar();
         }
     };

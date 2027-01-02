@@ -668,8 +668,10 @@ void TensorInspector::Render(
 
     {
         const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+        const FindBarPosition effFindPos = ResolveFindBarPosition(FindBarPosition::Auto, ui.GetZone());
         const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
         const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+        const bool isBottomBar = !isOverlayMode && IsFindBarBottom(effFindPos);
         if (persistentFind) {
             m_searchOpen = true;
         }
@@ -728,6 +730,7 @@ void TensorInspector::Render(
             const keel::f32 topOff = meta.isTable ? 44.0f : 30.0f;
             const FindBarResult fo = FindBar(ui, m_searchInput, {
                 .mode = effFindMode,
+                .position = effFindPos,
                 .inFlowContainer = !isOverlayMode,
                 .placeholder = "Find cell...",
                 .toggles = keel::ArrayRef<FindBarToggle>(toggles, 1u),
@@ -735,9 +738,9 @@ void TensorInspector::Render(
                 .statusWidthDp = 58.0f,
                 .hostFocusId = m_grid.LastGridId(),
                 .requestFocus = reqFocus,
-                .hostMargin = Padding(8.0f, topOff, 18.0f, 8.0f),
+                .hostMargin = Padding(8.0f, topOff, 18.0f, 18.0f),
                 .availableHostWidth = isOverlayMode ? m_grid.LastGridBounds().w : 0.0f,
-                .size = UiSize::Xs
+                .size = UiSize::Sm
             });
 
             if (fo.nextRequested && !m_searchInput.empty()) {
@@ -779,13 +782,13 @@ void TensorInspector::Render(
         });
         keel::discard(gridHost);
 
-        if (!isOverlayMode) {
+        if (!isOverlayMode && !isBottomBar) {
             renderFindBar();
         }
 
         m_grid.Render(ui, gridOpts);
 
-        if (isOverlayMode) {
+        if (isOverlayMode || isBottomBar) {
             renderFindBar();
         }
     }

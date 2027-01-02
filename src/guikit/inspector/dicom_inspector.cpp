@@ -246,8 +246,10 @@ void DicomInspector::Render(
 
     auto renderTagsDrawer = [&]() {
         const FindBarMode effFindMode = ResolveFindBarMode(FindBarMode::Auto, ui.GetZone());
+        const FindBarPosition effFindPos = ResolveFindBarPosition(FindBarPosition::Auto, ui.GetZone());
         const bool persistentFind = (effFindMode == FindBarMode::PersistentBar);
         const bool isOverlayMode = (effFindMode == FindBarMode::Overlay);
+        const bool isBottomBar = !isOverlayMode && IsFindBarBottom(effFindPos);
         if (persistentFind) {
             m_tagFilterOpen = true;
         }
@@ -290,6 +292,7 @@ void DicomInspector::Render(
 
             const FindBarResult fb = FindBar(ui, m_tagFilter, {
                 .mode = effFindMode,
+                .position = effFindPos,
                 .inFlowContainer = !isOverlayMode,
                 .showNavButtons = false,
                 .stretchInputInBar = true,
@@ -298,7 +301,7 @@ void DicomInspector::Render(
                 .statusWidthDp = 64.0f,
                 .requestFocus = reqFocus,
                 .hostMargin = Padding(8.0f, 34.0f, 16.0f, 8.0f),
-                .size = UiSize::Xs
+                .size = UiSize::Sm
             });
 
             if (persistentFind) {
@@ -315,10 +318,6 @@ void DicomInspector::Render(
             }
         };
 
-        if (!isOverlayMode) {
-            renderTagFilterBar();
-        }
-
         auto tableHost = Box(ui, {
             .direction = FlexDirection::Column,
             .gap = 0.0f,
@@ -327,6 +326,10 @@ void DicomInspector::Render(
             .clipChildren = true
         });
         keel::discard(tableHost);
+
+        if (!isOverlayMode && !isBottomBar) {
+            renderTagFilterBar();
+        }
 
         const keel::StringRef q = m_tagFilterOpen ? m_tagFilter.as_ref().trim() : keel::StringRef{};
         keel::Array<keel::usize> filtered{};
@@ -347,27 +350,29 @@ void DicomInspector::Render(
             {.title = "VR",      .width = 44.0f,  .minWidth = 38.0f},
             {.title = "Value",   .flex = 1.0f,    .minWidth = 120.0f}
         };
-        auto tbl = Table(ui, keel::ArrayRef<TableColumn>(cols, 4u), {
-            .totalRows = filtered.size(),
-            .selectedRow = m_selectedTagRow,
-            .emptyText = "No matching DICOM tags",
-            .size = UiSize::Sm,
-            .width = SizeMode::Stretch,
-            .height = SizeMode::Stretch,
-            .border = {.width = 0.0f}
-        });
-        while (auto row = tbl.NextRow()) {
-            const auto& t = dicomTags[filtered[row.Index()]];
-            tbl.TextCell(t.tagText.as_ref());
-            tbl.TextCell(t.key.as_ref());
-            tbl.TextCell(t.vrText.as_ref());
-            tbl.TextCell(t.valueText.as_ref());
-            if (row.DoubleClicked()) {
-                ui.SetClipboardText(t.valueText.as_ref());
+        {
+            auto tbl = Table(ui, keel::ArrayRef<TableColumn>(cols, 4u), {
+                .totalRows = filtered.size(),
+                .selectedRow = m_selectedTagRow,
+                .emptyText = "No matching DICOM tags",
+                .size = UiSize::Sm,
+                .width = SizeMode::Stretch,
+                .height = SizeMode::Stretch,
+                .border = {.width = 0.0f}
+            });
+            while (auto row = tbl.NextRow()) {
+                const auto& t = dicomTags[filtered[row.Index()]];
+                tbl.TextCell(t.tagText.as_ref());
+                tbl.TextCell(t.key.as_ref());
+                tbl.TextCell(t.vrText.as_ref());
+                tbl.TextCell(t.valueText.as_ref());
+                if (row.DoubleClicked()) {
+                    ui.SetClipboardText(t.valueText.as_ref());
+                }
             }
         }
 
-        if (isOverlayMode) {
+        if (isOverlayMode || isBottomBar) {
             renderTagFilterBar();
         }
     };
